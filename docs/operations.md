@@ -392,6 +392,37 @@ the checks on its own pinned connection, enforce and read back the page cap and
 writer settings, and obtain the separately reviewed maintenance, recovery,
 fallback, and activation approvals.
 
+After separate approval of the exact offline maintenance window, current
+recovery, layout, and source identities, the bounded writer can run once:
+
+~~~sh
+"$tool" -I -B -m chess_coach.native_upgrade_operator SOURCE --project-root "$PWD" \
+  --pair-a ARCHIVE_A.gz --pair-b ARCHIVE_B.gz --pair-metadata ARCHIVE_A.gz.pair.json \
+  --restore-receipt RECEIPT.json --receipt-sha256 REVIEWED_RECEIPT_SHA256 \
+  --consent-sha256 REVIEWED_CONSENT_SHA256 --application-commit APPLICATION_COMMIT \
+  --tool-commit TOOL_COMMIT --allocation-witness FSYNCED_4K_FILE --witness-fsynced \
+  --acknowledge-offline-maintenance
+~~~
+
+This is a write operation. It repeats admission on its own pinned SQLite
+connection and retains its raw descriptor until SQLite closes. The process
+requires normal DELETE journaling and FULL synchronization, memory-only SQLite
+temporary storage, disabled cache spill, a reviewed tool release, and a
+byte-identical application migration closure. The computed ceiling is enforced
+on the same connection before the unchanged initializer. An optional
+`--max-page-count N` may choose a lower admitted ceiling, but never one below
+the existing page count. Root must supervise the whole process under the
+reviewed external time and storage bounds: the initializer itself has no
+injected progress callback and may not stop at the internal deadline.
+
+A `verified` result confirms the completed schema-42 upgrade and health checks;
+it does not authorize activation or replace the separate live acceptance and
+fallback gates. A `rolled_back` result requires independent schema-32, health,
+and complete archive-to-source comparison after a recognized SQLite FULL,
+NOMEM, or interruption. An uncertain I/O, timeout, failed rollback, or
+post-commit check yields an indeterminate result: keep the archives, metadata,
+and any journal SQLite leaves, and do not retry or claim automatic recovery.
+
 To estimate a future analysis-history compaction without changing the database,
 use the read-only planner against a project-contained file:
 
