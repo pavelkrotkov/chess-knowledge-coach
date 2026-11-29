@@ -588,7 +588,10 @@ finally:
     assert plan(restored, root, **args) == unknown and a.read_bytes() == changed
     a.write_bytes(previous)
     assert {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths} == before
-    exercise(root, restored, a, b, metadata, output, original)
+    if exercise(root, restored, a, b, metadata, output, original):
+        from tests.native_bounded_workflow import exercise as bounded
+
+        bounded(root, original)
 
 
 def _fork_index_upgrade(monkeypatch):
