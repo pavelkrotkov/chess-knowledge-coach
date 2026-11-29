@@ -32,6 +32,13 @@ def _run(argv):
     return child.returncode, stdout, stderr
 
 
+def _json(output, error):
+    try:
+        return json.loads(output)
+    except json.JSONDecodeError as exc:
+        raise AssertionError(f"invalid child JSON; stderr: {error}") from exc
+
+
 def _sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -139,7 +146,7 @@ def exercise(root, restored, first, second, metadata, output, original):
         "--witness-fsynced",
     ]
     code, output, error = _run(argv)
-    report = json.loads(output)
+    report = _json(output, error)
     assert (code, report["status"]) in {(0, "conditional"), (1, "unknown")}, error
     if _supported(root, restored, witness):
         assert code == 0, error
@@ -148,8 +155,9 @@ def exercise(root, restored, first, second, metadata, output, original):
     if code == 0:
         assert report["physical_pair_current"] and report["full_restore_attested"]
         assert report["max_page_count"] >= report["page_count"]
-        argv[argv.index(consent)] = "f" * 64
-        status, rejected, _ = _run(argv)
-        assert status == 1 and json.loads(rejected)["status"] == "unknown"
+        argv[argv.index("--consent-sha256") + 1] = "f" * 64
+        status, rejected, error = _run(argv)
+        refusal = _json(rejected, error)
+        assert status == 1 and refusal["status"] == "unknown"
         assert restored.read_bytes() == original
     return code == 0

@@ -16,9 +16,9 @@ def admission(root, source, pages, affected, deadline):
     filesystem = os.statvfs(source.parent)
     free = filesystem.f_bavail * filesystem.f_frsize
     available = min(PROJECT_LIMIT - used, free) - RESERVE - MIN_WORKING - journal_bytes
-    growth = max(0, (available // PAGE - 6) // 19)
     if available < 6 * PAGE:
         raise ValueError("conditional migration space unavailable")
+    growth = max(0, (available // PAGE - 6) // 19)
     return {
         "page_count": pages,
         "max_page_count": pages + growth,
