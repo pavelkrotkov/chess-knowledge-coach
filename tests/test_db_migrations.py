@@ -433,19 +433,18 @@ finally:
 
 def _native_upgrade_pair_workflow(tmp_path, monkeypatch):
     """Qualify a real generated offline pair and full restore under the source pin."""
-    import contextlib
     import hashlib
-    import io
     import json
     import subprocess
     import sys
 
-    from chess_coach import cli, native_upgrade_pair
+    from chess_coach import native_upgrade_pair
     from chess_coach.analysis_schema import add_decision_columns
     from chess_coach.db_recent import upgrade_recent
     from chess_coach.lichess_schema import add_sync_progress
     from chess_coach.native_upgrade_build import supported
     from chess_coach.native_upgrade_plan import plan
+    from tests.native_conditional_workflow import _run, exercise
 
     root = tmp_path / "native-pair-consumer"
     root.mkdir()
@@ -476,26 +475,26 @@ def _native_upgrade_pair_workflow(tmp_path, monkeypatch):
     db.connection.commit()
     db.close()
     original = source.read_bytes()
-    with monkeypatch.context() as patch:
-        patch.setattr(
-            sys,
-            "argv",
-            [
-                "chess-coach",
-                "offline-gzip-pair",
-                str(source),
-                str(a),
-                str(b),
-                str(restored),
-                "--project-root",
-                str(root),
-                "--acknowledge-source-unlink",
-            ],
-        )
-        output = io.StringIO()
-        with contextlib.redirect_stdout(output):
-            cli.main()
-    assert json.loads(output.getvalue())["status"] == "verified"
+    code, output, error = _run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-m",
+            "chess_coach.cli",
+            "offline-gzip-pair",
+            str(source),
+            str(a),
+            str(b),
+            str(restored),
+            "--project-root",
+            str(root),
+            "--acknowledge-source-unlink",
+        ]
+    )
+    assert code == 0, error
+    assert json.loads(output)["status"] == "verified"
+    assert json.loads(output)["comparison"] == "complete_bytes_against_second_archive"
     assert not source.exists() and restored.read_bytes() == original
     paths = (restored, a, b, metadata)
     before = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
@@ -589,6 +588,7 @@ finally:
     assert plan(restored, root, **args) == unknown and a.read_bytes() == changed
     a.write_bytes(previous)
     assert {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths} == before
+    exercise(root, restored, a, b, metadata, output, original)
 
 
 def _fork_index_upgrade(monkeypatch):

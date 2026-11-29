@@ -363,6 +363,35 @@ the current healthy pinned source; it does not establish that a historical
 restore actually occurred. Retain the actual separate-restore operator receipt
 for that event. Migration fit, fallback and activation remain unverified.
 
+For a conditional page ceiling after a completed, separately attested offline
+pair restore, the read-only admission command can additionally check the current
+pair, the restored file, the reviewed application migration sources, filesystem
+allocation and memory headroom:
+
+~~~sh
+"$release" -I -B -m chess_coach.native_upgrade_admit SOURCE --project-root "$PWD" \
+  --pair-a ARCHIVE_A.gz --pair-b ARCHIVE_B.gz --pair-metadata ARCHIVE_A.gz.pair.json \
+  --restore-receipt RECEIPT.json --receipt-sha256 REVIEWED_RECEIPT_SHA256 \
+  --consent-sha256 REVIEWED_CONSENT_SHA256 --application-commit APPLICATION_COMMIT \
+  --allocation-witness FSYNCED_4K_FILE --witness-fsynced
+~~~
+
+The receipt must be the root-attested event recording the successful complete
+restore and its collected process, restored-file identity, metadata and log
+hashes, and the reviewed consent packet hash. The witness is an existing
+project-contained, fully written and fsynced 4 KiB regular file on the source
+filesystem. The explicit flag attests that prior fsync; extent and allocation
+checks do not prove it. This command scans the complete retained archives and
+source, with a 3,600-second deadline. It remains read-only and reports
+`conditional` only when all supported checks pass; otherwise it reports
+`unknown`. The ceiling assumes a single quiescent writer, an initialized dense
+source, memory-only temporary storage, disabled cache spill, and the recognized
+SQLite and ext4 allocation models. It is not a prediction that the index will
+fit, a migration, or authority to activate a release. A later writer must repeat
+the checks on its own pinned connection, enforce and read back the page cap and
+writer settings, and obtain the separately reviewed maintenance, recovery,
+fallback, and activation approvals.
+
 To estimate a future analysis-history compaction without changing the database,
 use the read-only planner against a project-contained file:
 
