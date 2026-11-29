@@ -444,6 +444,7 @@ def _native_upgrade_pair_workflow(tmp_path, monkeypatch):
     from chess_coach.analysis_schema import add_decision_columns
     from chess_coach.db_recent import upgrade_recent
     from chess_coach.lichess_schema import add_sync_progress
+    from chess_coach.native_upgrade_build import supported
     from chess_coach.native_upgrade_plan import plan
 
     root = tmp_path / "native-pair-consumer"
@@ -500,6 +501,12 @@ def _native_upgrade_pair_workflow(tmp_path, monkeypatch):
     before = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
     args = {"pair_a": a, "pair_b": b, "pair_metadata": metadata}
     result = plan(restored, root, **args)
+    with sqlite3.connect(":memory:") as probe:
+        if not supported(probe):
+            assert result == {"status": "unknown", "inventory_complete": False}
+            assert not source.exists()
+            assert {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths} == before
+            return
     assert result["status"] == "unknown" and result["inventory_complete"]
     assert not result["recovery_current"] and result["physical_pair_current"]
     assert result["physical_pair_deadline_seconds"] == 3600
