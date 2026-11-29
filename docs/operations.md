@@ -347,6 +347,22 @@ journal or filesystem allocation bound, reserve space, verify all maintenance
 preconditions, or authorize an upgrade. A separate reviewed operator and a
 fresh verified recovery remain required.
 
+For the distinct full restore from an explicitly authorized offline gzip pair,
+the same read-only preflight can compare both retained archives against the
+current source while it is pinned, without creating another raw copy:
+
+~~~sh
+"$release" -I -B -m chess_coach.native_upgrade_check SOURCE --project-root "$PWD" \
+  --pair-a ARCHIVE_A.gz --pair-b ARCHIVE_B.gz --pair-metadata ARCHIVE_A.gz.pair.json
+~~~
+
+All three pair options are required together and cannot be mixed with the
+ordinary archive and restore inputs. Pair mode has a 3,600-second limit. A
+`physical_pair_current` result confirms only that both complete streams match
+the current healthy pinned source; it does not establish that a historical
+restore actually occurred. Retain the actual separate-restore operator receipt
+for that event. Migration fit, fallback and activation remain unverified.
+
 To estimate a future analysis-history compaction without changing the database,
 use the read-only planner against a project-contained file:
 

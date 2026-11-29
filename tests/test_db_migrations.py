@@ -173,6 +173,7 @@ def test_populated_legacy_upgrade_is_repeatable_and_preserves_history(
     _fork_index_upgrade(monkeypatch)
     _public_mate_index_upgrade(monkeypatch)
     _native_upgrade_inventory(tmp_path, monkeypatch)
+    _native_upgrade_pair_workflow(tmp_path, monkeypatch)
     _position_index_upgrade()
     _current_schema_contention(tmp_path)
 
@@ -428,6 +429,166 @@ finally:
         connection.execute("UPDATE games SET source_id='é棋' WHERE id=-5")
         connection.execute("UPDATE engine_outputs SET position_id='invalid'")
     assert plan(path, tmp_path) == {"status": "unknown", "inventory_complete": False}
+
+
+def _native_upgrade_pair_workflow(tmp_path, monkeypatch):
+    """Qualify a real generated offline pair and full restore under the source pin."""
+    import contextlib
+    import hashlib
+    import io
+    import json
+    import subprocess
+    import sys
+
+    from chess_coach import cli, native_upgrade_pair
+    from chess_coach.analysis_schema import add_decision_columns
+    from chess_coach.db_recent import upgrade_recent
+    from chess_coach.lichess_schema import add_sync_progress
+    from chess_coach.native_upgrade_build import supported
+    from chess_coach.native_upgrade_plan import plan
+
+    root = tmp_path / "native-pair-consumer"
+    root.mkdir()
+    source, restored = root / "source.sqlite", root / "restored.sqlite"
+    a, b = root / "a.gz", root / "b.gz"
+    metadata = root / "a.gz.pair.json"
+    db = Database(source)
+    db.connection.execute("BEGIN")
+    db_migrations.upgrade_v1(db.connection, SCHEMA)
+    add_decision_columns(db.connection)
+    add_sync_progress(db.connection)
+    upgrade_recent(db.connection, 3, through=32)
+    db.connection.execute(
+        "INSERT INTO games(source_id,pgn,white,black,result) VALUES('synthetic','pgn','A','B','*')"
+    )
+    db.connection.execute(
+        "INSERT INTO positions(game_id,ply,fen,san,uci) VALUES(1,1,'fen','a','a1a2')"
+    )
+    db.connection.execute(
+        "INSERT INTO analysis_runs(game_id,engine,engine_version,config_json) VALUES(1,'fixture','v1','{}')"
+    )
+    db.connection.execute("INSERT INTO engine_outputs(run_id,position_id) VALUES(1,1)")
+    db.connection.execute(
+        "INSERT INTO training_items(source_type,source_ref,skill,operation,due,scheduler_version) "
+        "VALUES('puzzle','fixture','mate_in_one','execute','2026-01-01','v1')"
+    )
+    db.connection.execute("ANALYZE")
+    db.connection.commit()
+    db.close()
+    original = source.read_bytes()
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            sys,
+            "argv",
+            [
+                "chess-coach",
+                "offline-gzip-pair",
+                str(source),
+                str(a),
+                str(b),
+                str(restored),
+                "--project-root",
+                str(root),
+                "--acknowledge-source-unlink",
+            ],
+        )
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            cli.main()
+    assert json.loads(output.getvalue())["status"] == "verified"
+    assert not source.exists() and restored.read_bytes() == original
+    paths = (restored, a, b, metadata)
+    before = {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths}
+    args = {"pair_a": a, "pair_b": b, "pair_metadata": metadata}
+    result = plan(restored, root, **args)
+    with sqlite3.connect(":memory:") as probe:
+        if not supported(probe):
+            assert result == {"status": "unknown", "inventory_complete": False}
+            assert not source.exists()
+            assert {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths} == before
+            return
+    assert result["status"] == "unknown" and result["inventory_complete"]
+    assert not result["recovery_current"] and result["physical_pair_current"]
+    assert result["physical_pair_deadline_seconds"] == 3600
+    assert "historical restore" in result["physical_pair_scope"]
+    assert result["target_schema"] == CURRENT_VERSION and result["game_source_rows"] == 1
+    command = subprocess.run(
+        [
+            sys.executable,
+            "-I",
+            "-B",
+            "-m",
+            "chess_coach.native_upgrade_check",
+            str(restored),
+            "--project-root",
+            str(root),
+            "--pair-a",
+            str(a),
+            "--pair-b",
+            str(b),
+            "--pair-metadata",
+            str(metadata),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    shown = json.loads(command.stdout)
+    assert shown["status"] == "unknown" and shown["physical_pair_current"]
+    assert not shown["recovery_current"]
+
+    def exclusive():
+        script = """import sqlite3, sys
+connection = sqlite3.connect(sys.argv[1], timeout=0)
+try:
+    connection.execute('BEGIN EXCLUSIVE')
+except sqlite3.OperationalError as exc:
+    assert exc.sqlite_errorcode == sqlite3.SQLITE_BUSY
+    print('blocked')
+else:
+    connection.rollback()
+    print('acquired')
+finally:
+    connection.close()
+"""
+        return subprocess.run(
+            [sys.executable, "-c", script, str(restored)],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=10,
+        ).stdout.strip()
+
+    observed = []
+    original_compare = native_upgrade_pair.compare
+
+    def compare_while_pinned(*args, **kwargs):
+        observed.append(exclusive())
+        return original_compare(*args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(native_upgrade_pair, "compare", compare_while_pinned)
+        assert plan(restored, root, **args)["physical_pair_current"]
+    assert observed == ["blocked", "blocked"] and exclusive() == "acquired"
+    assert {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths} == before
+    unknown = {"status": "unknown", "inventory_complete": False}
+    assert plan(restored, root, pair_a=restored, pair_b=b, pair_metadata=metadata) == unknown
+    link = root / "linked-a.gz"
+    link.symlink_to(a)
+    assert plan(restored, root, pair_a=link, pair_b=b, pair_metadata=metadata) == unknown
+    assert (
+        plan(restored, root, pair_a=a, pair_b=root / "missing.gz", pair_metadata=metadata)
+        == unknown
+    )
+    assert plan(restored, root, pair_a=a, pair_b=b, pair_metadata=metadata, archive=a) == unknown
+    assert plan(restored, root, pair_a=a, pair_b=b) == unknown
+    previous = a.read_bytes()
+    a.write_bytes(previous[:-1] + bytes([previous[-1] ^ 1]))
+    changed = a.read_bytes()
+    assert plan(restored, root, **args) == unknown and a.read_bytes() == changed
+    a.write_bytes(previous)
+    assert {path: hashlib.sha256(path.read_bytes()).hexdigest() for path in paths} == before
 
 
 def _fork_index_upgrade(monkeypatch):
