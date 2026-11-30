@@ -6,7 +6,6 @@ from .tactical_course_familiar import familiarity
 from .tactical_course_protection import source as teaching_source
 from .tactical_course_related import unfamiliar
 from .tactical_course_resolve import related as current_related
-from .tactical_course_thematic import VERSION as THEMATIC_BINDING
 from .tactical_export_compare import compare
 from .tactical_export_owned import verify as verify_owned
 from .tactical_export_sources import choice
@@ -50,6 +49,8 @@ def verify(
 def _related(
     db, subject, corpus, selected, saved, budget, modern, thematic, artifact, named, roles
 ):
+    from .tactical_course_thematic import VERSION as THEMATIC_BINDING
+
     if selected["kind"] == "back_rank_defense":
         from .tactical_course_backrank import related as backrank_related
 
