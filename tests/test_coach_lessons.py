@@ -6,6 +6,15 @@ from chess_coach.lesson_source import source
 from tests.test_fork_pipeline import LEARNER, make_game
 
 
+def _legacy_v17_policy(selected):
+    from chess_coach.tactical_course_contract import CONTRACTS, DEFAULT_MATE_VERSION
+    from chess_coach.tactical_course_policy import policy
+
+    if selected is None:
+        return DEFAULT_MATE_VERSION, *CONTRACTS[DEFAULT_MATE_VERSION], None
+    return policy(selected)
+
+
 def _reject_between_course_slices(db, path, subject, group, monkeypatch):
     import sqlite3
     from contextlib import contextmanager
@@ -260,7 +269,7 @@ def test_fork_lesson_uses_rechecked_fact_and_legal_line(tmp_path, monkeypatch):
     from chess_coach.tactical_study_current import revalidate
     from chess_coach.tactical_study_preview import preview as study_preview
 
-    current_fork_course_policy = tactical_course._policy
+    current_fork_course_policy = _legacy_v17_policy
 
     def released_default(selected):
         if selected is None:
@@ -1717,7 +1726,7 @@ def test_repeated_failure_coaching_preview_is_private_and_historical(tmp_path, m
     from tests.test_material_pipeline import LEARNER, make_game
     from tests.test_unified_sessions import token
 
-    current_policy = tactical_course._policy
+    current_policy = _legacy_v17_policy
 
     def legacy_policy(selected):
         if selected is None:
@@ -4208,7 +4217,8 @@ def test_protection_lesson_offers_only_a_current_bounded_line_replay(tmp_path, m
             "popen_uci",
             lambda *_: (_ for _ in ()).throw(AssertionError("engine")),
         )
-        current_policy = tactical_course._policy
+        current_policy = _legacy_v17_policy
+        patch.setattr(tactical_course, "_policy", current_policy)
 
         def released_v13(selected):
             if selected is None:
@@ -4430,7 +4440,9 @@ def test_protection_lesson_offers_only_a_current_bounded_line_replay(tmp_path, m
                 "training_completions",
             )
         )
-        default = tactical_preview(db, LEARNER, "test")
+        default = tactical_preview(
+            db, LEARNER, "test", request_version="tactical-course-request-v1"
+        )
         selected = tactical_preview(
             db,
             LEARNER,
@@ -4924,7 +4936,9 @@ def test_mate_lesson_starts_owned_practice_and_rechecks_review(tmp_path, monkeyp
     # Qualify the current course sources before any rehearsal changes familiarity.
     from chess_coach.tactical_course import build as build_course
 
-    default_course = build_course(db, "fixture_a", "test")
+    default_course = build_course(
+        db, "fixture_a", "test", request_version="tactical-course-request-v1"
+    )
     selected_course = build_course(db, "fixture_a", "test", selected=["mate_in_one:execute"])
     assert (default_course["kind"], selected_course["kind"]) == (
         "local-tactical-course-v17",

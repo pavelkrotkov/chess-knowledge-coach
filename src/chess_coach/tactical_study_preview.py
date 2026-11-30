@@ -4,6 +4,8 @@ import re
 
 from .course_preview import preview_hash
 from .tactical_course import (
+    DEFAULT_BACKRANK_POLICY,
+    DEFAULT_BACKRANK_VERSION,
     DEFAULT_FORK_POLICY,
     DEFAULT_FORK_VERSION,
     DEFAULT_MATE_POLICY,
@@ -14,6 +16,8 @@ from .tactical_course import (
     DEFAULT_ROLES_VERSION,
     LEGACY_POLICY,
     LEGACY_VERSION,
+    MIXED_BACKRANK_POLICY,
+    MIXED_BACKRANK_VERSION,
     MIXED_SELECTED_POLICY,
     MIXED_SELECTED_VERSION,
     NAMED_POLICY,
@@ -76,6 +80,8 @@ def preview(envelope, expected):
         "local-tactical-course-export-v17": (DEFAULT_MATE_VERSION, DEFAULT_MATE_POLICY),
         "local-tactical-course-export-v18": (SELECTED_MATE_VERSION, SELECTED_MATE_POLICY),
         "local-tactical-course-export-v19": (SELECTED_BACKRANK_VERSION, SELECTED_BACKRANK_POLICY),
+        "local-tactical-course-export-v20": (DEFAULT_BACKRANK_VERSION, DEFAULT_BACKRANK_POLICY),
+        "local-tactical-course-export-v21": (MIXED_BACKRANK_VERSION, MIXED_BACKRANK_POLICY),
         "local-tactical-course-export-v16": (MIXED_SELECTED_VERSION, MIXED_SELECTED_POLICY),
         "local-tactical-course-export-v15": (
             DEFAULT_PROTECTION_ROLES_VERSION,

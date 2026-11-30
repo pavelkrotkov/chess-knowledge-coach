@@ -11,6 +11,7 @@ from .schema_compat import readonly
 from .tactical_course_budget import Budget
 from .tactical_course_choice import SLICE_SECONDS as SELECTED_SECONDS
 from .tactical_course_contract import (
+    MIXED_BACKRANK_VERSION,
     MIXED_SELECTED_VERSION,
     SELECTED_BACKRANK_VERSION,
     SELECTED_MATE_VERSION,
@@ -36,7 +37,12 @@ def current(root, database, subject, corpus, envelope, version):
         slice_seconds = (
             SELECTED_SECONDS
             if body["kind"]
-            in {MIXED_SELECTED_VERSION, SELECTED_MATE_VERSION, SELECTED_BACKRANK_VERSION}
+            in {
+                MIXED_SELECTED_VERSION,
+                MIXED_BACKRANK_VERSION,
+                SELECTED_MATE_VERSION,
+                SELECTED_BACKRANK_VERSION,
+            }
             else None
         )
         _current_groups(db, subject, corpus, body, Budget(db, slice_seconds=slice_seconds), version)

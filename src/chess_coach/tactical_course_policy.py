@@ -1,14 +1,19 @@
 """Choose the immutable course policy for an explicit selection."""
 
-from .tactical_course_choice import BACKRANK_PAIR, BACKRANK_SELECTION, from_pairs, pairs
+from .tactical_course_choice import (
+    BACKRANK_PAIR,
+    BACKRANK_SELECTION,
+    mixed_pairs,
+    pairs,
+)
 from .tactical_course_choice import SLICE_SECONDS as SELECTED_SECONDS
 from .tactical_course_contract import (
     CONTRACTS,
+    DEFAULT_BACKRANK_VERSION,
     DEFAULT_MATE_VERSION,
     FORK_PAIR,
+    MIXED_BACKRANK_VERSION,
     MIXED_SELECTED_VERSION,
-    NAMED,
-    SELECTED,
     SELECTED_BACKRANK_POLICY,
     SELECTED_BACKRANK_VERSION,
     SELECTED_FORK_ROLES_VERSION,
@@ -17,17 +22,27 @@ from .tactical_course_contract import (
     SELECTED_ROLES_VERSION,
     THEMATIC_SELECTED_VERSION,
 )
+from .tactical_course_request_contract import VERSION as LEGACY_REQUEST_VERSION
+from .tactical_course_request_contract import _selection_valid
 
 
 def policy(selected):
     if selected is None:
-        version = DEFAULT_MATE_VERSION
+        version = DEFAULT_BACKRANK_VERSION
         return version, *CONTRACTS[version], None
     if selected == BACKRANK_SELECTION:
         return (
             SELECTED_BACKRANK_VERSION,
             SELECTED_BACKRANK_POLICY,
             [BACKRANK_PAIR],
+            SELECTED_SECONDS,
+        )
+    if isinstance(selected, list) and BACKRANK_SELECTION[0] in selected:
+        chosen = mixed_pairs(selected)
+        return (
+            MIXED_BACKRANK_VERSION,
+            CONTRACTS[MIXED_BACKRANK_VERSION][0],
+            chosen,
             SELECTED_SECONDS,
         )
     chosen = pairs(selected)
@@ -43,19 +58,11 @@ def policy(selected):
     return version, CONTRACTS[version][0], chosen, SELECTED_SECONDS
 
 
-def pairs_for(kind, saved_pairs):
-    contract = CONTRACTS[kind]
-    if kind not in SELECTED:
-        return contract[1]
-    result = from_pairs(saved_pairs, backrank=kind == SELECTED_BACKRANK_VERSION)
-    if kind == MIXED_SELECTED_VERSION and len(result) < 2:
-        raise ValueError("mixed selection requires multiple pairs")
-    required = [("hanging_piece", "execute")] if kind in NAMED else contract[1]
-    if required is not None and result != required:
-        raise ValueError(
-            {
-                SELECTED_BACKRANK_VERSION: "selected back-rank defense differs",
-                **dict.fromkeys(NAMED, "named capture selection differs"),
-            }.get(kind, "selected fork differs")
-        )
-    return result
+def request_policy(version, selected, *, select=policy):
+    if version is None:
+        return select(selected)
+    if not _selection_valid({"version": version, "selection": selected}):
+        raise ValueError("course request selection differs")
+    if version == LEGACY_REQUEST_VERSION:
+        return DEFAULT_MATE_VERSION, *CONTRACTS[DEFAULT_MATE_VERSION], None
+    return select(selected)

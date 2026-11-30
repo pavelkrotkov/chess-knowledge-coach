@@ -17,6 +17,8 @@ from .tactical_course_choice import (
 )
 from .tactical_course_contract import (
     CONTRACTS,
+    DEFAULT_BACKRANK_POLICY,
+    DEFAULT_BACKRANK_VERSION,
     DEFAULT_FORK_POLICY,
     DEFAULT_FORK_VERSION,
     DEFAULT_MATE_POLICY,
@@ -30,6 +32,8 @@ from .tactical_course_contract import (
     LEGACY_POLICY,
     LEGACY_VERSION,
     MATE_ROLE_VERSIONS,
+    MIXED_BACKRANK_POLICY,
+    MIXED_BACKRANK_VERSION,
     MIXED_SELECTED_POLICY,
     MIXED_SELECTED_VERSION,
     NAMED_POLICY,
@@ -63,6 +67,7 @@ from .tactical_course_contract import (
 )
 from .tactical_course_patterns import MAX_PATTERNS, assemble
 from .tactical_course_policy import policy as _policy
+from .tactical_course_policy import request_policy
 from .tactical_course_protection import PER_BAND
 from .tactical_course_readiness import selection as readiness_selection
 from .tactical_course_selection import CURRENT_PAIRS as CURRENT_PAIRS
@@ -72,6 +77,8 @@ from .tactical_course_selection import PER_PAIR, candidates
 __all__ = [
     "CONTRACTS",
     "CURRENT_PAIRS",
+    "DEFAULT_BACKRANK_POLICY",
+    "DEFAULT_BACKRANK_VERSION",
     "DEFAULT_FORK_POLICY",
     "DEFAULT_FORK_VERSION",
     "DEFAULT_MATE_POLICY",
@@ -86,6 +93,8 @@ __all__ = [
     "LEGACY_VERSION",
     "MATE_ROLE_VERSIONS",
     "MAX_PATTERNS",
+    "MIXED_BACKRANK_POLICY",
+    "MIXED_BACKRANK_VERSION",
     "MIXED_SELECTED_POLICY",
     "MIXED_SELECTED_VERSION",
     "NAMED_POLICY",
@@ -137,12 +146,14 @@ __all__ = [
 ]
 
 
-def build(db, subject, corpus, *, budget=None, selected=None):
+def build(db, subject, corpus, *, budget=None, selected=None, request_version=None):
     subject = normalize_identity(subject)
     if not subject or not isinstance(corpus, str) or not corpus:
         raise PreviewUnavailable("preview subject or corpus unavailable")
     # Selected work binds its own budget.
-    version, policy, chosen, slice_seconds = _policy(selected)
+    version, policy, chosen, slice_seconds = request_policy(
+        request_version, selected, select=_policy
+    )
     budget = budget or Budget(db, slice_seconds=slice_seconds)
     check_budget(selected is not None, budget)
     groups, coverage = candidates(db, subject, budget, pairs=chosen)
@@ -174,7 +185,8 @@ def build(db, subject, corpus, *, budget=None, selected=None):
             *MATE_ROLE_VERSIONS,
         },
         mate=version in MATE_ROLE_VERSIONS,
-        backrank=version == SELECTED_BACKRANK_VERSION,
+        backrank=version
+        in {SELECTED_BACKRANK_VERSION, DEFAULT_BACKRANK_VERSION, MIXED_BACKRANK_VERSION},
     )
     budget.check()
     _check_empty(patterns, selected, coverage, unavailable, chosen)

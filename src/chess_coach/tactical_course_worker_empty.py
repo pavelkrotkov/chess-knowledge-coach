@@ -1,15 +1,12 @@
 """Record an empty selected preparation without publishing an artifact."""
 
-from .tactical_course_choice import pairs
 from .tactical_course_readiness import selection
-from .tactical_course_selection import CURRENT_PAIRS
 from .tactical_course_worker_state import failed
 
 
 def record_empty(directory, database, learner, corpus, requested, old_offer, budget, candidate):
     raw = candidate["preview"]["selection"]
-    selected = requested.get("selection")
-    chosen = CURRENT_PAIRS if selected is None else pairs(selected)
+    chosen = [tuple(pair) for pair in raw["pairs"]]
     failed(
         directory,
         database,

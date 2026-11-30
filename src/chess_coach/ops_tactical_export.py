@@ -11,6 +11,7 @@ from .opening_queue_location import scope
 from .schema_compat import readonly
 from .tactical_course import (
     FORK_VERSIONS,
+    MIXED_BACKRANK_VERSION,
     MIXED_SELECTED_VERSION,
     NAMED_VERSION,
     SELECTED_BACKRANK_VERSION,
@@ -57,6 +58,7 @@ def prepare(root, preview, expected_hash, output, *, offer=False):
             SELECTED_ROLES_VERSION,
             SELECTED_PROTECTION_ROLES_VERSION,
             MIXED_SELECTED_VERSION,
+            MIXED_BACKRANK_VERSION,
             SELECTED_MATE_VERSION,
             SELECTED_BACKRANK_VERSION,
         }:

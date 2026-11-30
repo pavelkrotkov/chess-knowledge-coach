@@ -35,7 +35,14 @@ def _prepare(db, learner, corpus, root, directory, database, requested, old_offe
     selected = requested.get("selection")
     budget = Budget(db, slice_seconds=SELECTED_SECONDS if selected is not None else None)
     try:
-        candidate = build_preview(db, learner, corpus, budget=budget, selected=selected)
+        candidate = build_preview(
+            db,
+            learner,
+            corpus,
+            budget=budget,
+            selected=selected,
+            request_version=requested["version"],
+        )
     except NoPatterns as diagnostic:
         record_diagnostic(
             directory, database, learner, corpus, requested, old_offer, budget, diagnostic

@@ -21,22 +21,10 @@ from .tactical_course_contract import (
     THEMATIC as THEMATIC,
 )
 from .tactical_course_patterns import MAX_PATTERNS
-from .tactical_course_protection import PER_BAND
+from .tactical_course_saved_selection import bounds
 from .tactical_course_selection import PER_PAIR
 from .tactical_export_coverage import coverage
 from .tactical_export_gaps import omissions
-
-
-def _omissions(selection, pairs, modern):
-    if modern and selection.get("protection_per_band") != PER_BAND:
-        raise ValueError("protection scan bound changed")
-    omitted = selection["unexamined_ranked_groups"]
-    if type(omitted) is not int or not 0 <= omitted <= len(pairs):
-        raise ValueError("invalid preview ranking coverage")
-    if not isinstance(selection["unavailable"], list) or len(selection["unavailable"]) > 2 * len(
-        pairs
-    ):
-        raise ValueError("invalid preview omissions")
 
 
 def selection(body, corpus):
@@ -62,7 +50,7 @@ def selection(body, corpus):
         raise ValueError("preview selection or bounds changed")
     # A deferred pair cannot supply a pattern; omissions must match coverage.
     coverage(selection["coverage"], pairs)
-    _omissions(selection, pairs, body["kind"] in MODERN)
+    bounds(selection, pairs, body["kind"] in MODERN)
     return pairs
 
 
