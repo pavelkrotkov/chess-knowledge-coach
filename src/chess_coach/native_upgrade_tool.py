@@ -23,6 +23,7 @@ MODULES = (
     "native_upgrade_execute",
     "native_upgrade_operator",
     "native_upgrade_tool",
+    "recovery_capacity",
 )
 
 

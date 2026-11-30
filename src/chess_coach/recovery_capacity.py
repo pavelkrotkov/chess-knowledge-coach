@@ -32,7 +32,7 @@ def allocated(root, deadline):
         check=True,
         capture_output=True,
         text=True,
-        timeout=min(8, remaining),
+        timeout=min(60, remaining),
     )
     return int(result.stdout.split()[0]) * 1024
 
