@@ -1576,7 +1576,9 @@ def _default_course_readiness_workflow(
     from chess_coach import tactical_course, tactical_course_patterns, tactical_course_worker
     from chess_coach.tactical_course_budget import Budget, PreviewUnavailable
     from chess_coach.tactical_course_choice import SLICE_SECONDS
-    from chess_coach.tactical_course_selection import CURRENT_PAIRS
+    from chess_coach.tactical_course_contract import DEFAULT_BACKRANK_PAIRS
+    from chess_coach.tactical_course_policy import policy
+    from chess_coach.tactical_course_request import DEFAULT_BACKRANK_VERSION
     from chess_coach.tactical_export import build as build_export
 
     base = "https://coach.invalid"
@@ -1615,14 +1617,17 @@ def _default_course_readiness_workflow(
         assert response.status_code == 303
 
     with monkeypatch.context() as patch:
+        patch.setattr(tactical_course, "_policy", policy)
         patch.setattr(tactical_course, "candidates", candidates)
         patch.setattr(tactical_course_patterns, "own", lambda *_args: None)
         enqueue_default()
         tactical_course_worker.run(db, learner, project)
         assert offer_slot.read_bytes() == old_offer
         saved = json.loads(request_file.read_text())
-        assert saved["state"] == "unavailable"
-        assert [(r["skill"], r["operation"]) for r in saved["coverage"]] == list(CURRENT_PAIRS)
+        assert saved["state"] == "unavailable" and saved["version"] == DEFAULT_BACKRANK_VERSION
+        assert [(r["skill"], r["operation"]) for r in saved["coverage"]] == list(
+            DEFAULT_BACKRANK_PAIRS
+        )
         assert "private-test-marker" not in json.dumps(saved)
         page = client.get(course_url, base_url=base, headers=headers)
         assert b"default preparation could not produce a course" in page.data
