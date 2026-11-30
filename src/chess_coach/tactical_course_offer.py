@@ -41,14 +41,14 @@ def _offer_locked(directory, item, budget):
         previous = read(slot)
         if (
             not isinstance(previous, dict)
-            or previous.get("version") != VERSION
+            or (previous.get("version"), previous.get("owner")) != (VERSION, item["owner"])
             or set(previous) != set(item)
         ):
             raise ValueError("existing course offer has an unexpected format")
         if previous["database"] != item["database"]:
             from .tactical_course_recovery import history
 
-            if previous["owner"] != item["owner"] or not history(slot):
+            if not history(slot):
                 raise ValueError("old course offer not retained")
     with staged(slot, item) as temporary, budget.publication():
         os.replace(temporary, slot)

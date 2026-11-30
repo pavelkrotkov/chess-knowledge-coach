@@ -27,9 +27,9 @@ def replaceable(directory, old, item, database, learner):
     if old is None:
         return True
     if not valid(old, database, learner):
-        from .tactical_course_rollover import study
+        from .tactical_study_recovery import study
 
-        study(directory, old, database, learner, item["corpus"], require_retained=True)
+        study(directory, old, learner, item["corpus"], require_retained=True)
         return True
     if (old["version"], old["file"]) == (item["version"], item["file"]):
         return False
