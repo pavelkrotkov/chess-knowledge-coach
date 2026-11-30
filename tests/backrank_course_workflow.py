@@ -255,6 +255,7 @@ def workflow(tmp_path, monkeypatch):
         "worked",
     ]
     assert later["preview"]["selection"]["unavailable"]
+    recovery_workflow(root, path, db, offer, provider, monkeypatch)
     review_evidence(db, worked["source"]["evidence_id"], decision="reject", actor="fixture")
     with (
         pytest.raises(ValueError),
@@ -274,7 +275,7 @@ def workflow(tmp_path, monkeypatch):
     mixed_workflow(tmp_path, monkeypatch, selected=["fork:execute", "back_rank:prevent"])
 
 
-def publish_to_local_provider(root, offer, course, monkeypatch):
+def publish_to_local_provider(root, offer, course, monkeypatch, *, db=None):
     import httpx
 
     import chess_coach.tactical_study_session as tactical_session
@@ -302,12 +303,120 @@ def publish_to_local_provider(root, offer, course, monkeypatch):
     monkeypatch.setattr("chess_coach.study_anonymous.request", provider.anonymous)
     monkeypatch.setattr(tactical_session, "_publish", local_publish)
     path = root / ".runtime/planning" / offer["file"]
-    tactical_session.prepare_locked(root, path, offer["hash"])
-    tactical_session.publish_locked(root, path, offer["hash"])
+    if db is None:
+        tactical_session.prepare_locked(root, path, offer["hash"])
+        tactical_session.publish_locked(root, path, offer["hash"])
+    else:
+        from chess_coach.tactical_study_request import enqueue as request_study
+        from chess_coach.tactical_study_worker import run as publish_study
+
+        request_study(db, root, SUBJECT, CORPUS, offer["hash"])
+        assert publish_study(db, SUBJECT, root)
     assert [item["mode"] for item in provider.uploaded] == ["conceal"] * len(course["chapters"])
     for chapter, upload in zip(course["chapters"], provider.uploaded, strict=True):
         assert matches({**chapter, "name": upload["name"]}, provider.export())
     return provider
+
+
+def recovery_workflow(root, old_path, old_db, old_offer, old_provider, monkeypatch):
+    import sqlite3
+
+    from chess_coach.opening_queue_location import location
+    from chess_coach.tactical_course_offer import PREPARE_SLOT, SLOT, STUDY_SLOT
+    from chess_coach.tactical_study_request import enqueue as request_study
+    from chess_coach.tactical_study_worker import run as publish_study
+
+    directory = root / ".runtime/planning"
+    intent = directory / f"tactical-study-{old_offer['hash']}-intent.json"
+    old_export = directory / old_offer["file"]
+    with monkeypatch.context() as patch:
+        patch.setenv("LICHESS_STUDY_TOKEN", "fixture-token")
+        request_study(old_db, root, SUBJECT, CORPUS, old_offer["hash"])
+        assert publish_study(old_db, SUBJECT, root)
+        slots = [directory / name for name in (PREPARE_SLOT, SLOT, STUDY_SLOT)]
+        originals = {slot.name: slot.read_bytes() for slot in slots}
+        old_intent, old_export_bytes = intent.read_bytes(), old_export.read_bytes()
+        assert json.loads(originals[STUDY_SLOT])["state"] == "complete"
+        old_writes = old_provider.created, len(old_provider.uploaded)
+
+        restored_path = old_path.with_name("recovered.sqlite")
+        destination = sqlite3.connect(restored_path)
+        try:
+            old_db.connection.backup(destination)
+        finally:
+            destination.close()
+        restored = Database(restored_path, capture_root=root)
+        try:
+            assert location(old_db, root, SUBJECT)[1] != location(restored, root, SUBJECT)[1]
+            patch.setenv("CHESS_DB", str(restored_path))
+
+            unresolved = json.loads(old_intent)
+            unresolved.update(
+                study=None,
+                create_pending=True,
+                complete=False,
+                chapters=["new"] * len(unresolved["chapters"]),
+            )
+            unresolved.pop("tactical_delivery", None)
+            intent.write_text(json.dumps(unresolved))
+            uncertain_bytes = intent.read_bytes()
+            with pytest.raises(ValueError):
+                enqueue(restored, root, SUBJECT, CORPUS, selected=["back_rank:prevent"])
+            assert [slot.read_bytes() for slot in slots] == list(originals.values())
+            assert intent.read_bytes() == uncertain_bytes
+            assert not list(directory.glob("tactical-recovery-*.json"))
+            assert (old_provider.created, len(old_provider.uploaded)) == old_writes
+            intent.write_bytes(old_intent)
+
+            enqueue(restored, root, SUBJECT, CORPUS, selected=["back_rank:prevent"])
+            for slot in slots:
+                copies = list(directory.glob(f"tactical-recovery-{slot.stem}-*.json"))
+                assert len(copies) == 1 and copies[0].read_bytes() == originals[slot.name]
+            assert old_export.read_bytes() == old_export_bytes and intent.read_bytes() == old_intent
+            prepare(restored, SUBJECT, root)
+            fresh_offer, fresh_course = offered(root, restored_path, SUBJECT, CORPUS)
+            assert fresh_offer["database"] != old_offer["database"]
+            assert [chapter["role"] for chapter in fresh_course["chapters"]] == [
+                "explanation",
+                "worked",
+            ]
+            assert fresh_course["selection"]["unavailable"]
+            new_provider = publish_to_local_provider(
+                root, fresh_offer, fresh_course, patch, db=restored
+            )
+            new_intent = directory / f"tactical-study-{fresh_offer['hash']}-intent.json"
+            new_receipt = new_intent.read_bytes()
+            assert json.loads(new_receipt)["complete"] is True
+            assert intent.read_bytes() == old_intent and old_export.read_bytes() == old_export_bytes
+            assert (old_provider.created, len(old_provider.uploaded)) == old_writes
+
+            same_path = old_path.with_name("recovered-again.sqlite")
+            destination = sqlite3.connect(same_path)
+            try:
+                restored.connection.backup(destination)
+            finally:
+                destination.close()
+            restored.close()
+            restored_path.unlink()
+            assert not restored_path.exists()
+            same = Database(same_path, capture_root=root)
+            try:
+                patch.setenv("CHESS_DB", str(same_path))
+                enqueue(same, root, SUBJECT, CORPUS, selected=["back_rank:prevent"])
+                prepare(same, SUBJECT, root)
+                same_offer, _ = offered(root, same_path, SUBJECT, CORPUS)
+                assert same_offer["hash"] == fresh_offer["hash"]
+                assert same_offer["database"] != fresh_offer["database"]
+                before_writes = new_provider.created, len(new_provider.uploaded)
+                request_study(same, root, SUBJECT, CORPUS, same_offer["hash"])
+                assert publish_study(same, SUBJECT, root)
+                assert json.loads((directory / STUDY_SLOT).read_text())["state"] == "complete"
+                assert new_intent.read_bytes() == new_receipt
+                assert (new_provider.created, len(new_provider.uploaded)) == before_writes
+            finally:
+                same.close()
+        finally:
+            restored.close()
 
 
 def fork_sources(db, monkeypatch):
