@@ -12,6 +12,7 @@ MODULES = (
     "native_upgrade_capacity",
     "native_upgrade_extents",
     "native_upgrade_filesystem",
+    "native_upgrade_layout",
     "native_upgrade_receipt",
     "native_upgrade_receipt_record",
     "native_upgrade_witness",
