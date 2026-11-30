@@ -38,6 +38,9 @@ def test_automatic_defense_is_provisional_replayable_and_closed(tmp_path, monkey
 
 def test_back_rank_practice_ownership_reveal_and_safe_line(tmp_path, monkeypatch):
     _created_backrank_public_workflow(tmp_path, monkeypatch)
+    from tests.anchored_backrank_workflow import workflow as anchored_workflow
+
+    anchored_workflow(tmp_path, monkeypatch)
     from chess_coach.back_rank_practice import VERSION, list_candidates
     from chess_coach.coaching_practice import choices
     from chess_coach.lesson_mechanisms import describe

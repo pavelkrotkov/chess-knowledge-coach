@@ -8,7 +8,8 @@ from .opening_public_mate_game import _terminal
 
 
 def inspect(db, row, binding, branch, start, deadline):
-    window = binding["policy"]["created_backrank"]["window"]
+    kind = "anchored_backrank" if "anchored_backrank" in binding["policy"] else "created_backrank"
+    window = binding["policy"][kind]["window"]
     source, moves, rows, candidates, censored, safe = positions(
         db, row, binding, branch, deadline, window=window
     )

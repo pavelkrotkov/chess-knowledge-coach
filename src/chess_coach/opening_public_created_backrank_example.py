@@ -9,12 +9,11 @@ from .opening_public_mate_policy import check
 from .opening_public_proof_replay import _attribution
 
 
-def _eligible(item, recorded):
+def _eligible(item, recorded, *, anchored=False):
     return (
         item["move"]["uci"] != recorded.uci()
         and item["status"] == "complete"
-        and not item["back_rank"]
-        and not item["other_mates"]
+        and (anchored or (not item["back_rank"] and not item["other_mates"]))
     )
 
 
@@ -27,7 +26,12 @@ def _judge(board, move, start, deadline):
 
 def example(db, row, binding, source, moves, rows, ply, board, recorded, observed, start, deadline):
     recorded_verdict = _judge(board, recorded, start, deadline)
-    if recorded_verdict.get("reason") != "opponent_immediate_checkmate":
+    expected = (
+        "no_immediate_checkmate_reply"
+        if observed["outcome"] == "avoids"
+        else "opponent_immediate_checkmate"
+    )
+    if recorded_verdict.get("reason") != expected:
         raise ValueError("recorded mate verification unavailable")
     value = {
         "ply": ply,
@@ -45,7 +49,7 @@ def example(db, row, binding, source, moves, rows, ply, board, recorded, observe
     }
     _attribution(db, row[0], row[2], binding, value)
     for item in observed["alternatives"]:
-        if not _eligible(item, recorded):
+        if not _eligible(item, recorded, anchored="anchored_backrank" in binding["policy"]):
             continue
         try:
             verdict = _judge(board, board.parse_uci(item["move"]["uci"]), start, deadline)
