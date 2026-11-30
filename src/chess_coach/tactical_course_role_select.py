@@ -12,6 +12,8 @@ def chapters(
     owned,
     budget,
     *,
+    group,
+    bindings,
     thematic,
     named,
     roles,
@@ -25,21 +27,28 @@ def chapters(
         from .tactical_course_backrank_roles import compose as backrank_compose
 
         item, reason = backrank_related(db, subject, corpus, choice, budget)
-        return item, reason, backrank_compose(db, subject, owned, item, budget)
+        return (
+            item,
+            reason,
+            backrank_compose(db, subject, owned, item, budget),
+            group,
+            choice,
+            bindings,
+        )
     if fork and choice["kind"] == "fork":
-        from .tactical_course_fork_practice import related as fork_related
-        from .tactical_course_fork_roles import compose as fork_compose
+        from .tactical_course_fork_choice import choose
 
-        item, reason = fork_related(db, subject, corpus, choice, budget)
-        # Saved v11 courses keep two roles; newer versions add the explanation.
-        return item, reason, fork_compose(owned, item, budget, roles)
+        group, choice, bindings, item, reason, composed = choose(
+            db, subject, corpus, group, choice, owned, bindings, budget, roles
+        )
+        return item, reason, composed, group, choice, bindings
     item, reason = related(db, subject, corpus, choice, budget, thematic=thematic, named=named)
     if mate and choice["kind"] in {"mate", "short_mate"}:
         from .tactical_course_mate_roles import compose as mate_compose
 
-        return item, reason, mate_compose(owned, item)
+        return item, reason, mate_compose(owned, item), group, choice, bindings
     if protection:
         from .tactical_course_protection_roles import compose as protection_compose
 
-        return item, reason, protection_compose(owned, item)
-    return item, reason, compose(choice, owned, item, roles)
+        return item, reason, protection_compose(owned, item), group, choice, bindings
+    return item, reason, compose(choice, owned, item, roles), group, choice, bindings
