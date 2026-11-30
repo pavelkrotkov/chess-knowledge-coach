@@ -10,11 +10,12 @@ def objective(note, snapshot, kind):
         goal = f"Capture the {target} and win material."
     elif interactive:
         goal = "Checkmate in one move."
-    elif kind in {"fork", "protection"}:
+    elif kind in {"fork", "protection", "back_rank_defense"}:
         # These worked lines do not claim every alternative is graded.
         goal = {
             "fork": "Find a move that attacks two valuable targets, then check their forcing replies.",
             "protection": "Replay the recorded defense; other defenses may also work.",
+            "back_rank_defense": "Replay the checked immediate-mate defense; other risks remain unknown.",
         }[kind]
     elif kind == "capture":
         goal = "Follow the recorded material-gain line."
@@ -63,10 +64,14 @@ def challenge(choice, *, protection=False):
         return "/plan/protection/finder"
     if choice["kind"] == "capture":
         return f"/decisions/{choice['position_id']}/related-captures"
-    if choice["kind"] == "fork":
-        return f"/evidence/{choice['evidence_id']}/related-forks/find-verified"
-    if choice["kind"] in {"mate", "short_mate"}:
-        return f"/evidence/{choice['evidence_id']}/related-mates"
+    destinations = {
+        "back_rank_defense": "related-backrank-defenses",
+        "fork": "related-forks/find-verified",
+        "mate": "related-mates",
+        "short_mate": "related-mates",
+    }
+    if choice["kind"] in destinations:
+        return "/evidence/{}/{}".format(choice["evidence_id"], destinations[choice["kind"]])
     return None
 
 

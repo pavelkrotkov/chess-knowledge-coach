@@ -12,7 +12,7 @@ from .related_transfer_admission import admit
 from .related_transfer_select import select
 
 
-def selection(db, subject, evidence_id, corpus_version):
+def selection(db, subject, evidence_id, corpus_version, *, familiar_data=None):
     with read_snapshot(db):
         source = source_for_evidence(db, subject, evidence_id)
         budget = {
@@ -22,7 +22,8 @@ def selection(db, subject, evidence_id, corpus_version):
             "familiar": 0,
             "exact_source": 0,
         }
-        familiar_data = familiarity(db, subject)
+        if familiar_data is None:
+            familiar_data = familiarity(db, subject)
         version = defense_version(source)
         chosen = select(
             db,

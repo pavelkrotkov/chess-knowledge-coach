@@ -16,6 +16,7 @@ from .tactical_course import (
     FORK_VERSIONS,
     MIXED_SELECTED_VERSION,
     NAMED_VERSION,
+    SELECTED_BACKRANK_VERSION,
     SELECTED_MATE_VERSION,
     SELECTED_PROTECTION_ROLES_VERSION,
     SELECTED_ROLES_VERSION,
@@ -53,6 +54,7 @@ def revalidate(
                 SELECTED_PROTECTION_ROLES_VERSION,
                 MIXED_SELECTED_VERSION,
                 SELECTED_MATE_VERSION,
+                SELECTED_BACKRANK_VERSION,
                 *FORK_VERSIONS,
             }
             else None,
@@ -69,6 +71,7 @@ def revalidate(
                 DEFAULT_PROTECTION_ROLES_VERSION,
                 DEFAULT_MATE_VERSION,
                 SELECTED_MATE_VERSION,
+                SELECTED_BACKRANK_VERSION,
                 MIXED_SELECTED_VERSION,
                 SELECTED_ROLES_VERSION,
                 SELECTED_PROTECTION_ROLES_VERSION,

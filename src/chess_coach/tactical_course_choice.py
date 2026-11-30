@@ -1,34 +1,33 @@
 """Canonical supported choices for an explicitly selected tactical course."""
 
-from .tactical_course_selection import CURRENT_PAIRS
+from .tactical_course_selection_values import MAX_CHOICES as MAX_CHOICES
+from .tactical_course_selection_values import normalize as normalize
+from .tactical_course_selection_values import pairs as pairs
 
-MAX_CHOICES = 3
+BACKRANK_PAIR = ("back_rank", "prevent")
+BACKRANK_SELECTION = ["back_rank:prevent"]
 WORK_POLICY = "selected-tactical-work-v1"
 SLICE_SECONDS = 8.0
 
 
-def normalize(values):
-    if not isinstance(values, list) or not 1 <= len(values) <= MAX_CHOICES:
-        raise ValueError("choose one to three tactical weaknesses")
-    allowed = [f"{skill}:{operation}" for skill, operation in CURRENT_PAIRS]
-    try:
-        chosen = set(values)
-        if len(chosen) != len(values) or not chosen.issubset(allowed):
-            raise ValueError("unsupported or duplicate tactical weakness")
-    except TypeError:
-        raise ValueError("unsupported tactical weakness") from None
-    return sorted(chosen, key=allowed.index)
+def request_selection(values):
+    if values == BACKRANK_SELECTION:
+        return list(BACKRANK_SELECTION)
+    return normalize(values)
 
 
-def pairs(values):
-    return [tuple(value.split(":")) for value in normalize(values)]
+def request_pairs(values):
+    if values == BACKRANK_SELECTION:
+        return [BACKRANK_PAIR]
+    return pairs(values)
 
 
-def from_pairs(value):
+def from_pairs(value, *, backrank=False):
     try:
         if not isinstance(value, list):
             raise ValueError("invalid tactical weakness selection")
-        chosen = pairs([":".join(pair) for pair in value])
+        selection = [":".join(pair) for pair in value]
+        chosen = request_pairs(selection) if backrank else pairs(selection)
         if [list(pair) for pair in chosen] != value:
             raise ValueError("tactical weakness order changed")
         return chosen

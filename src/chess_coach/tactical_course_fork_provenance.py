@@ -14,6 +14,7 @@ from .tactical_course import (
     MATE_ROLE_VERSIONS,
     MIXED_SELECTED_VERSION,
     QUALIFIED_FORK_VERSIONS,
+    SELECTED_BACKRANK_VERSION,
 )
 from .tactical_course_budget import PreviewUnavailable
 from .tactical_course_deadline import PreviewDeadline
@@ -58,10 +59,15 @@ def require(db, subject, chapter):
 
 
 def current(root, database, subject, corpus, envelope, version, kind):
-    if kind not in QUALIFIED_FORK_VERSIONS:
+    if kind not in QUALIFIED_FORK_VERSIONS and kind != SELECTED_BACKRANK_VERSION:
         return
     try:
-        if kind in {DEFAULT_PROTECTION_ROLES_VERSION, MIXED_SELECTED_VERSION, *MATE_ROLE_VERSIONS}:
+        if kind in {
+            DEFAULT_PROTECTION_ROLES_VERSION,
+            MIXED_SELECTED_VERSION,
+            SELECTED_BACKRANK_VERSION,
+            *MATE_ROLE_VERSIONS,
+        }:
             from .tactical_course_fork_read import current as fork_current
 
             try:

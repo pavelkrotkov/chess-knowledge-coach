@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 from flask import Blueprint, Response, abort, current_app, render_template, request
 
+from .tactical_course_choice import BACKRANK_PAIR
 from .tactical_course_offer_read import offered
 from .tactical_course_selection import CURRENT_PAIRS
 from .tactical_study_request_status import status
@@ -44,7 +45,7 @@ def show():
             course=None,
             preparation=preparation(),
             preparation_details=preparation_details(),
-            choices=CURRENT_PAIRS,
+            choices=(*CURRENT_PAIRS, BACKRANK_PAIR),
         ), 200
     db = SimpleNamespace(path=Path(current_app.config["DB_PATH"]))
     study = status(
@@ -66,7 +67,7 @@ def show():
         study=study,
         preparation=preparation(item),
         preparation_details=preparation_details(),
-        choices=CURRENT_PAIRS,
+        choices=(*CURRENT_PAIRS, BACKRANK_PAIR),
         exposure_unavailable=database().compat32,
     )
     _record(item["hash"], [(current["index"], current["chapter"])], "served", line=current["line"])

@@ -7,7 +7,8 @@ from .tactical_course_protection import source as teaching_source
 from .tactical_course_related import unfamiliar
 from .tactical_course_resolve import related as current_related
 from .tactical_export_compare import compare
-from .tactical_export_sources import choice, verify_owned
+from .tactical_export_owned import verify as verify_owned
+from .tactical_export_sources import choice
 
 
 def verify(
@@ -45,38 +46,45 @@ def verify(
     )
 
 
-def _is_thematic(chapter, enabled):
-    from .tactical_course_thematic import VERSION as THEMATIC_BINDING
-
-    return enabled and chapter["source"].get("binding", {}).get("version") == THEMATIC_BINDING
-
-
 def _related(
     db, subject, corpus, selected, saved, budget, modern, thematic, artifact, named, roles
 ):
-    if named and selected["kind"] == "fork":
+    from .tactical_course_thematic import VERSION as THEMATIC_BINDING
+
+    if selected["kind"] == "back_rank_defense":
+        from .tactical_course_backrank import related as backrank_related
+
+        related, _ = backrank_related(
+            db, subject, corpus, selected, budget, artifact=artifact, saved=saved["source"]
+        )
+    elif named and selected["kind"] == "fork":
         from .tactical_course_fork_practice import related as fork_related
 
         related, _ = fork_related(
             db, subject, corpus, selected, budget, artifact=artifact, saved=saved["source"]
         )
-    elif named or _is_thematic(saved, thematic):
+    elif named or (
+        thematic and saved["source"].get("binding", {}).get("version") == THEMATIC_BINDING
+    ):
         related, _ = current_related(
             db, subject, corpus, selected, budget, thematic=True, artifact=artifact, named=named
         )
     else:
-        source = None
-        if modern and selected["kind"] == "protection":
-            with budget.scope(snapshot=True):
-                source = teaching_source(db, subject, selected)
-        familiar_data = familiarity(db, subject, budget)
-        with budget.scope(snapshot=False):
-            options = {"teaching_source": source} if source is not None else {}
-            related = unfamiliar(
-                db, subject, corpus, selected, familiar_data=familiar_data, **options
-            )
+        related = _legacy_related(db, subject, corpus, selected, budget, modern)
     with budget.scope(snapshot=False):
         compare(saved, related, gamebook=named, roles=roles, kind=selected["kind"])
+
+
+def _legacy_related(db, subject, corpus, selected, budget, modern):
+    source = None
+    if modern and selected["kind"] == "protection":
+        with budget.scope(snapshot=True):
+            source = teaching_source(db, subject, selected)
+    familiar_data = familiarity(db, subject, budget)
+    with budget.scope(snapshot=False):
+        return unfamiliar(
+            db, subject, corpus, selected, familiar_data=familiar_data, teaching_source=source
+        )
 
 
 def _selected(db, subject, pattern, lesson, chapter, budget, modern, roles):

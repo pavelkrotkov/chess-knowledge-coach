@@ -16,17 +16,21 @@ OWN = "owned source unavailable"
 OWN_DEFERRED = "owned source deferred: time budget"
 OWN_REASONS = {OWN, OWN_DEFERRED}
 UNSUPPORTED = "related matching unsupported"
+FAMILY_REASONS = {
+    "related delivery coverage unavailable": ("back_rank", "prevent"),
+    PROTECTION_CORPUS: ("hanging_piece", "prevent"),
+    PROTECTION_EMPTY: ("hanging_piece", "prevent"),
+    PROTECTION_LIMIT: ("hanging_piece", "prevent"),
+    PROTECTION_SOURCE: ("hanging_piece", "prevent"),
+    FORK_CORPUS: ("fork", "execute"),
+    FORK_EMPTY: ("fork", "execute"),
+}
 RELATED = {
     UNSUPPORTED,
     "related matching deferred: time budget",
     GENERAL_EMPTY,
-    FORK_CORPUS,
-    FORK_EMPTY,
     HISTORY_LIMIT,
-    PROTECTION_CORPUS,
-    PROTECTION_EMPTY,
-    PROTECTION_LIMIT,
-    PROTECTION_SOURCE,
+    *FAMILY_REASONS,
 }
 
 
@@ -34,10 +38,8 @@ def _valid_reason(pair, reason, pairs, modern):
     # Only v2 non-protection matchers can omit work for the shared history cap.
     if reason == HISTORY_LIMIT:
         return modern or (pairs == CURRENT_PAIRS and pair != ("hanging_piece", "prevent"))
-    if reason in {PROTECTION_CORPUS, PROTECTION_EMPTY, PROTECTION_LIMIT, PROTECTION_SOURCE}:
-        return modern and pair == ("hanging_piece", "prevent")
-    if reason in {FORK_CORPUS, FORK_EMPTY}:
-        return pair == ("fork", "execute")
+    if reason in FAMILY_REASONS:
+        return pair == FAMILY_REASONS[reason] and (modern or pair == ("fork", "execute"))
     return pair != ("fork", "execute") or reason != GENERAL_EMPTY
 
 

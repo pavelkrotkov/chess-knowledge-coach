@@ -1,6 +1,7 @@
 """Bind current supporting examples to independent verified game identities."""
 
 from .course_evidence import revalidate_group
+from .course_guidance import challenge
 from .fact_fingerprint import canonical, digest
 from .lesson_source import source
 from .mastery_game_lookup import decisions_for_game
@@ -34,3 +35,18 @@ def independent(db, subject, group):
     if len({item["game_key"] for item in bindings}) < 2:
         raise ValueError("independent lesson games unavailable")
     return bindings
+
+
+def pattern(group, choice, bindings):
+    lesson = group["lesson"]
+    return {
+        "skill": lesson["skill"],
+        "operation": lesson["operation"],
+        "family": lesson["family"],
+        "kind": choice["kind"],
+        "independent_games": len({item["game_key"] for item in bindings}),
+        "supporting_sources": bindings,
+        "inspected_misses": group["misses"],
+        "review_states": [item["review"] for item in lesson["examples"]],
+        "local_challenge": challenge(choice, protection=True),
+    }

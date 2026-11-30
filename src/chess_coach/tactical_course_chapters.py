@@ -25,6 +25,7 @@ def owned(db, subject, group, *, bindings=None, identity_for=None):
             "mate",
             "short_mate",
             "fork",
+            "back_rank_defense",
         }:
             return None
         return (

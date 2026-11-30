@@ -8,18 +8,22 @@ from .opening_queue_files import read
 from .opening_queue_location import location
 from .opening_queue_lock import lock
 from .opening_queue_write import write
-from .tactical_course_choice import normalize
+from .tactical_course_choice import BACKRANK_SELECTION, normalize, request_selection
 from .tactical_course_offer import PREPARE_SLOT, SLOT
+from .tactical_course_request_status import status as status
 
 VERSION = "tactical-course-request-v1"
 SELECTED_VERSION = "tactical-course-request-v2"
+BACKRANK_VERSION = "tactical-course-request-v3"
 
 
 def _selection_valid(item):
     try:
-        if item.get("version") == VERSION:
-            return item.get("selection") is None
-        return item.get("version") == SELECTED_VERSION and (
+        version = item.get("version")
+        fixed = {VERSION: None, BACKRANK_VERSION: BACKRANK_SELECTION}
+        if version in fixed:
+            return item.get("selection") == fixed[version]
+        return version == SELECTED_VERSION and (
             normalize(item.get("selection")) == item.get("selection")
         )
     except (ValueError, TypeError):
@@ -45,7 +49,7 @@ def enqueue(db, root, learner, corpus, *, selected=None):
     if not isinstance(corpus, str) or not corpus:
         raise ValueError("course corpus unavailable")
     # A repeated request is coalesced only when its exact selection matches.
-    chosen = None if selected is None else normalize(selected)
+    chosen = None if selected is None else request_selection(selected)
     directory, database = location(db, root, learner)
     with lock(directory):
         slot = directory / PREPARE_SLOT
@@ -55,7 +59,7 @@ def enqueue(db, root, learner, corpus, *, selected=None):
         # Keep legacy requests recognizable and give selected requests their own
         # version so retries preserve the chosen weaknesses exactly.
         item = {
-            "version": VERSION if chosen is None else SELECTED_VERSION,
+            "version": VERSION,
             "database": database,
             "owner": learner_key(learner),
             "corpus": corpus,
@@ -63,6 +67,7 @@ def enqueue(db, root, learner, corpus, *, selected=None):
             "id": secrets.token_hex(16),
         }
         if chosen is not None:
+            item["version"] = BACKRANK_VERSION if chosen == BACKRANK_SELECTION else SELECTED_VERSION
             item["selection"] = chosen
         write(slot, item)
 
@@ -73,39 +78,10 @@ def _coalesced(slot, old, directory, database, learner, corpus, chosen):
         return False
     if not valid(old, database, learner, corpus):
         raise ValueError("course request unavailable")
-    if old["state"] in {"queued", "running"} and _pending(old, directory):
+    if old["state"] in {"queued", "running"} and (
+        "offer" not in old or read(directory / SLOT) == old.get("previous_offer")
+    ):
         if old.get("selection") != chosen:
             raise ValueError("another course selection is pending")
         return True
     return False
-
-
-def _pending(item, directory):
-    return "offer" not in item or read(directory / SLOT) == item.get("previous_offer")
-
-
-def status(db, root, learner, corpus, offered=None):
-    """Read status without opening the learner database or rebuilding a course."""
-    try:
-        directory, database = location(db, root, learner)
-        item = read(directory / PREPARE_SLOT)
-        if item is None:
-            return None
-        if not valid(item, database, learner, corpus):
-            return "unavailable"
-        if offered is not None and read(directory / SLOT) != offered:
-            return "unavailable"
-        return _state(item, offered)
-    except (OSError, ValueError, TypeError, KeyError):
-        return "unavailable"
-
-
-def _state(item, offered):
-    # A saved completion belongs only to its matching offer. If the offer was
-    # replaced, report that change instead of attributing the newer course to it.
-    if item.get("offer"):
-        if offered == item["offer"]:
-            return "complete"
-        if item["state"] == "complete" or offered != item.get("previous_offer"):
-            return "superseded" if offered else "unavailable"
-    return item["state"]

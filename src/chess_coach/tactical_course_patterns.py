@@ -1,27 +1,12 @@
 """Revalidate and assemble a small ordered set of tactical patterns."""
 
-from .course_guidance import challenge
 from .tactical_course_budget import PreviewUnavailable
-from .tactical_course_capture_roles import compose
+from .tactical_course_evidence import pattern as _pattern
 from .tactical_course_protection import identity as protection_identity
-from .tactical_course_resolve import own, related
+from .tactical_course_resolve import own
+from .tactical_course_role_select import chapters as _chapters
 
 MAX_PATTERNS = 3
-
-
-def _pattern(group, choice, bindings):
-    lesson = group["lesson"]
-    return {
-        "skill": lesson["skill"],
-        "operation": lesson["operation"],
-        "family": lesson["family"],
-        "kind": choice["kind"],
-        "independent_games": len({item["game_key"] for item in bindings}),
-        "supporting_sources": bindings,
-        "inspected_misses": group["misses"],
-        "review_states": [item["review"] for item in lesson["examples"]],
-        "local_challenge": challenge(choice, protection=True),
-    }
 
 
 def assemble(
@@ -38,6 +23,7 @@ def assemble(
     fork=False,
     protection=False,
     mate=False,
+    backrank=False,
 ):
     patterns, chapters, unavailable = [], [], []
     for index, group in enumerate(groups):
@@ -65,34 +51,13 @@ def assemble(
             fork=fork,
             protection=protection_group,
             mate=mate,
+            backrank=backrank,
         )
         if item is None:
             unavailable.append({**pair, "reason": reason})
         chapters.extend(chapters_for_pattern)
     _require_patterns(patterns, allow_empty)
     return patterns, chapters, unavailable, 0
-
-
-def _chapters(
-    db, subject, corpus, choice, owned, budget, *, thematic, named, roles, fork, protection, mate
-):
-    if fork and choice["kind"] == "fork":
-        from .tactical_course_fork_practice import related as fork_related
-        from .tactical_course_fork_roles import compose as fork_compose
-
-        item, reason = fork_related(db, subject, corpus, choice, budget)
-        # Saved v11 courses keep two roles; newer versions add the explanation.
-        return item, reason, fork_compose(owned, item, budget, roles)
-    item, reason = related(db, subject, corpus, choice, budget, thematic=thematic, named=named)
-    if mate and choice["kind"] in {"mate", "short_mate"}:
-        from .tactical_course_mate_roles import compose as mate_compose
-
-        return item, reason, mate_compose(owned, item)
-    if protection:
-        from .tactical_course_protection_roles import compose as protection_compose
-
-        return item, reason, protection_compose(owned, item)
-    return item, reason, compose(choice, owned, item, roles)
 
 
 def _require_patterns(patterns, allow_empty):
