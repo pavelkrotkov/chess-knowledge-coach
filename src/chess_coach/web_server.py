@@ -1,5 +1,6 @@
 """Run the private browser application behind Tailscale Serve."""
 
+import faulthandler
 import os
 from pathlib import Path
 
@@ -13,6 +14,7 @@ from .web_socket import browser_socket
 
 
 def main() -> None:
+    faulthandler.enable(all_threads=True)
     root = Path(os.environ["CHESS_PROJECT_ROOT"]).resolve(strict=True)
     db_path = inside(root, os.environ["CHESS_DB"], existing=True)
     socket = socket_location(root, os.environ["CHESS_WEB_SOCKET"])
