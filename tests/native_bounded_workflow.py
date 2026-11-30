@@ -121,6 +121,14 @@ def _one(root, original, mode):
     case.mkdir()
     baseline = case / "baseline.sqlite"
     baseline.write_bytes(original)
+    if mode == "success":
+        with closing(sqlite3.connect(baseline)) as fixture:
+            fixture.execute("CREATE TABLE synthetic_free_pages(value BLOB)")
+            fixture.execute("INSERT INTO synthetic_free_pages VALUES(zeroblob(8192))")
+            fixture.execute("DROP TABLE synthetic_free_pages")
+            fixture.commit()
+            assert fixture.execute("PRAGMA freelist_count").fetchone()[0] > 0
+        original = baseline.read_bytes()
     target, recovery, args = _arguments(case, original)
     hashes = [_sha(path) for path in recovery]
     if mode in {"nomem", "interrupt"}:
@@ -138,6 +146,10 @@ def _one(root, original, mode):
         assert code == 0 and report["status"] == "verified", error
         assert report["physical_pair_matched_at_admission"]
         assert "physical_pair_current" not in report
+        assert report["freelist_pages"] > 0
+        assert report["journal_existing_pages_bound"] == min(
+            report["page_count"], report["metadata_sector_pages"] + 16 * report["freelist_pages"]
+        )
         _rows(baseline, target)
         return
     status = "rollback_unverified" if mode == "nomem" else "rolled_back"

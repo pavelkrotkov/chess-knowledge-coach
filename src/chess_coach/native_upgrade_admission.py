@@ -51,10 +51,15 @@ def inspect(connection, raw, source, root, prepared, args, deadline):
         raise ValueError("source contains a hole")
     initialized(raw, before.st_size, deadline)
     verify_pair(connection, raw, prepared, deadline)
-    result = capacity(root, source, layout["page_count"], layout["metadata_sector_pages"], deadline)
+    result = capacity(
+        root, source, layout["page_count"], layout["journal_existing_pages_bound"], deadline
+    )
     unchanged(source, before)
     return {
         **result,
+        "metadata_sector_pages": layout["metadata_sector_pages"],
+        "freelist_pages": layout["freelist_pages"],
+        "journal_existing_pages_bound": layout["journal_existing_pages_bound"],
         "status": "conditional",
         "application_commit": args.application_commit,
         "migration_closure_sha256": closure,
