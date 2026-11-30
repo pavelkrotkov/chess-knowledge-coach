@@ -4904,10 +4904,11 @@ def test_mate_lesson_starts_owned_practice_and_rechecks_review(tmp_path, monkeyp
     from chess_coach.pipeline_inputs import engine_identity, game_input
     from chess_coach.pipeline_work import run_analysis
     from chess_coach.web import create_app
+    from tests.capture_certificate_fixture import project as course_project
     from tests.test_mate_proof import FEN, Engine
     from tests.test_unified_sessions import token
 
-    path = tmp_path / "mate-coaching.sqlite"
+    project, path = course_project(tmp_path, "mate-coaching")
     db = Database(path)
     db.initialize()
     monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", lambda _: Engine())
@@ -4982,6 +4983,23 @@ def test_mate_lesson_starts_owned_practice_and_rechecks_review(tmp_path, monkeyp
     assert len(old_course["preview"]["chapters"]) == 1
     old_export = export_course(db, "fixture_a", "test", old_course, Budget(db))
     assert study_preview(old_export, old_export["export_sha256"]) == old_course
+    from chess_coach.tactical_course_offer import offer
+    from chess_coach.tactical_course_publish import publish
+
+    selected_export = export_course(
+        db, "fixture_a", "test", selected_course, Budget(db, slice_seconds=8.0)
+    )
+    output = project / ".runtime" / "planning" / "mate-course.json"
+    publish(output, selected_export, Budget(db, slice_seconds=8.0), readonly=True)
+    offer(
+        project,
+        path,
+        "fixture_a",
+        output,
+        selected_export,
+        Budget(db, slice_seconds=8.0),
+        enabled=True,
+    )
     db.close()
     app = create_app(
         db_path=path,
@@ -4990,10 +5008,29 @@ def test_mate_lesson_starts_owned_practice_and_rechecks_review(tmp_path, monkeyp
         corpus="test",
         login="login",
         origin="https://coach.invalid",
+        project_root=project,
     )
     client = app.test_client()
     headers = {"Tailscale-User-Login": "login"}
     origin = headers | {"Origin": "https://coach.invalid"}
+    from tests.native_pair_probe import Forms
+
+    course_page = client.get(
+        "/coaching/tactical-course?chapter=1", base_url="https://coach.invalid", headers=headers
+    )
+    forms = Forms()
+    forms.feed(course_page.get_data(as_text=True))
+    owned_forms = [item for item in forms.forms if item.get("source_type") == "own-game"]
+    assert len(owned_forms) == 1
+    worked = selected_course["preview"]["chapters"][1]["source"]
+    assert (owned_forms[0]["version"], owned_forms[0]["key"]) == (worked["version"], worked["key"])
+    assert b"Practice this position in the coach" in course_page.data
+    assert b'<form method="post" action="/unified/start">' in course_page.data
+    assert b"Find unfamiliar mate practice" in course_page.data
+    started = client.post(
+        "/unified/start", data=owned_forms[0], base_url="https://coach.invalid", headers=origin
+    )
+    assert started.status_code == 303 and "/unified/" in started.location
     plan = client.get("/plan", base_url="https://coach.invalid", headers=headers)
     assert b"Practice your recurring patterns" in plan.data
     page = client.get("/coaching?full=1", base_url="https://coach.invalid", headers=headers)
@@ -5079,4 +5116,13 @@ def test_mate_lesson_starts_owned_practice_and_rechecks_review(tmp_path, monkeyp
     assert (
         client.get(started.location, base_url="https://coach.invalid", headers=headers).status_code
         == 410
+    )
+    db = Database(path)
+    review_evidence(db, int(owned_forms[0]["key"]), decision="reject", actor="fixture")
+    db.close()
+    assert (
+        client.post(
+            "/unified/start", data=owned_forms[0], base_url="https://coach.invalid", headers=origin
+        ).status_code
+        == 400
     )
