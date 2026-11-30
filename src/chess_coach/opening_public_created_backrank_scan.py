@@ -27,11 +27,12 @@ def scan(db, row, binding, source, moves, rows, candidates, censored, start, dea
                 continue
             nominated += 1
             observed = _observed(board, recorded, deadline)
-            if (observed.get("status"), observed.get("outcome"), observed.get("origin")) != (
-                "opportunity",
-                "allows",
-                "newly_allowed",
-            ):
+            origin = (
+                "anchored_preexisting"
+                if "anchored_backrank" in binding["policy"]
+                else "newly_allowed"
+            )
+            if (observed.get("status"), observed.get("origin")) != ("opportunity", origin):
                 unknown += 1
                 continue
             value, interrupted = example(

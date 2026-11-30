@@ -25,6 +25,7 @@ def parse():
             "short_mate",
             "back_rank",
             "created_backrank",
+            "anchored_backrank",
             "skewer",
             "double_mate",
             "discovery_material",

@@ -17,7 +17,8 @@ def branch(db, binding, move, deadline, *, start):
         return unavailable("deadline")
     rows, context = found
     selected = rows[:MAX_GAMES]
-    result = coverage(context, selected, len(rows) > MAX_GAMES, binding, kind="created_backrank")
+    kind = "anchored_backrank" if "anchored_backrank" in binding["policy"] else "created_backrank"
+    result = coverage(context, selected, len(rows) > MAX_GAMES, binding, kind=kind)
     result.update(dict.fromkeys((*COUNTS, "unfinished_games"), 0))
     result.update(examples=[], counts_scope="returned_game_inspections_including_partial")
     collect(db, selected, binding, move, start, deadline, result)
@@ -25,6 +26,7 @@ def branch(db, binding, move, deadline, *, start):
 
 
 def evaluate(index, identity, start, deadline):
-    binding = {**identity, "index_sha256": identity["policy"]["created_backrank"]["index_sha256"]}
+    kind = "anchored_backrank" if "anchored_backrank" in identity["policy"] else "created_backrank"
+    binding = {**identity, "index_sha256": identity["policy"][kind]["index_sha256"]}
     result, sample = branches(index, binding, deadline, brancher=partial(branch, start=start))
     return result, sample, None

@@ -25,6 +25,7 @@ def evaluate(index, base, identity, full, start, deadline):
         ("skewer", skewer_evaluate),
         ("back_rank", back_rank_evaluate),
         ("created_backrank", created_backrank_evaluate),
+        ("anchored_backrank", created_backrank_evaluate),
         ("short_mate", short_mate_evaluate),
         ("mate", mate_evaluate),
         ("pin", pin_evaluate),

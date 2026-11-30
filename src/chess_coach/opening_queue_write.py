@@ -11,7 +11,7 @@ from .opening_queue_files import MAX_BYTES, read
 
 @contextmanager
 def staged(path, value):
-    encoded = json.dumps(value, sort_keys=True, allow_nan=False).encode()
+    encoded = json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
     if len(encoded) > MAX_BYTES:
         raise ValueError("private request exceeds limit")
     if path.exists() or path.is_symlink():

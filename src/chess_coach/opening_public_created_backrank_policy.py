@@ -15,6 +15,7 @@ from .opening_public_fork_windows import WINDOW
 from .opening_public_proof_source import MAX_GAMES
 
 VERSION = "public-opening-created-backrank-defense-v1"
+ANCHORED_VERSION = "public-opening-anchored-backrank-defense-v1"
 
 
 def policy(identity, sha, window):
@@ -45,4 +46,14 @@ def policy(identity, sha, window):
         **identity,
         "version": VERSION,
         "policy": {**identity["policy"], "created_backrank": defense},
+    }
+
+
+def anchored(identity, sha, window):
+    created = policy(identity, sha, window)["policy"]["created_backrank"]
+    defense = {**created, "version": ANCHORED_VERSION, "origin": "anchored_preexisting"}
+    return {
+        **identity,
+        "version": ANCHORED_VERSION,
+        "policy": {**identity["policy"], "anchored_backrank": defense},
     }
