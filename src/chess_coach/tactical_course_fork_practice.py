@@ -2,6 +2,7 @@
 
 from itertools import islice
 
+from .related_capture_assessment import setup
 from .related_fork import selection
 from .related_fork_assessment_search import PROOFS, ROWS
 from .tactical_course_budget import PreviewUnavailable
@@ -55,4 +56,8 @@ def _candidates(db, subject, ordered, artifact, saved, check):
         if saved is not None and (item["version"], item["key"]) != (saved["version"], saved["key"]):
             continue
         if exposure(db, subject, item["prompt_key"], artifact) == "not_recorded":
+            try:
+                setup(db, item["version"], item["key"])
+            except (ValueError, TypeError, KeyError, IndexError):
+                continue
             yield item

@@ -91,7 +91,7 @@ def sources(db):
     return evidence
 
 
-def corpus(db, *, include_fork=False):
+def corpus(db, *, include_fork=False, prefix_forks=False):
     cursor = db.connection.execute(
         "INSERT INTO puzzle_corpora(version,source,checksum,state) VALUES(?,?,?,?)",
         (CORPUS, "synthetic-fixture", "synthetic-checksum", "staging"),
@@ -135,6 +135,37 @@ def corpus(db, *, include_fork=False):
         db.connection.execute(
             "INSERT INTO puzzle_themes VALUES(?,?,?,?)", (corpus_id, "fixture-fork", "fork", 1200)
         )
+        if prefix_forks:
+            # Eight distinct matching positions have a nonzeroing setup; the later fixture is real.
+            squares = [
+                (black, white)
+                for black in (7, 6, 5, 4)
+                for white in (2, 3, 4)
+                if (black, white) not in {(7, 2), (6, 2)}
+            ][:8]
+            for index, (black, white) in enumerate(squares):
+                board = chess.Board("r7/4k3/8/1N6/8/8/8/7K b - - 0 1")
+                board.set_piece_at(chess.square(7, black - 1), chess.Piece(chess.PAWN, chess.BLACK))
+                board.set_piece_at(chess.square(6, white - 1), chess.Piece(chess.PAWN, chess.WHITE))
+                key = f"nonzero-setup-{index}"
+                db.connection.execute(
+                    """INSERT INTO puzzles(puzzle_id,corpus_id,fen,source,solution,rating,
+                    rating_deviation,themes_json,objective) VALUES(?,?,?,?,?,?,?,?,?)""",
+                    (
+                        key,
+                        corpus_id,
+                        board.fen(),
+                        "https://example.invalid",
+                        "e7e8 b5c7 e8f8 c7a8",
+                        1400,
+                        80,
+                        '["fork"]',
+                        "unknown",
+                    ),
+                )
+                db.connection.execute(
+                    "INSERT INTO puzzle_themes VALUES(?,?,?,?)", (corpus_id, key, "fork", 1400)
+                )
     db.connection.execute("UPDATE puzzle_corpora SET state=? WHERE id=?", ("ready", corpus_id))
     db.connection.commit()
     board = chess.Board(CANDIDATE)
@@ -511,7 +542,7 @@ def mixed_workflow(tmp_path, monkeypatch, *, selected):
     db.initialize()
     fork_sources(db, monkeypatch)
     evidence = sources(db)
-    candidate = corpus(db, include_fork=True)
+    candidate = corpus(db, include_fork=True, prefix_forks=selected is not None)
     monkeypatch.setenv("CHESS_DB", str(path))
     monkeypatch.setenv("CHESS_SUBJECT", SUBJECT)
     monkeypatch.setenv("CHESS_CORPUS", CORPUS)
@@ -536,6 +567,35 @@ def mixed_workflow(tmp_path, monkeypatch, *, selected):
         if pattern["kind"] in {"back_rank_defense", "fork"}:
             assert [chapter["role"] for chapter in group] == ["explanation", "worked", "practice"]
             assert pattern["independent_games"] == 2
+    if selected:
+        from chess_coach.related_capture_assessment import setup
+        from chess_coach.related_fork import selection as fork_selection
+        from chess_coach.tactical_course_familiar import familiarity
+        from chess_coach.tactical_course_thematic_exposure import exposure as course_exposure
+
+        fork_group = course_groups(course)[kinds.index("fork")]
+        choice = fork_group[1]["source"]
+        budget = Budget(db, slice_seconds=8.0)
+        ranked = fork_selection(
+            db,
+            SUBJECT,
+            choice["evidence_id"],
+            CORPUS,
+            familiar_data=familiarity(db, SUBJECT, budget),
+        )
+        assert ranked is not None
+        eligible = [
+            item
+            for item in ranked[3][:32]
+            if item["type"] == "corpus"
+            and course_exposure(db, SUBJECT, item["prompt_key"], None) == "not_recorded"
+        ]
+        assert [item["key"] for item in eligible[:8]] == [f"nonzero-setup-{i}" for i in range(8)]
+        for item in eligible[:8]:
+            with pytest.raises(ValueError):
+                setup(db, item["version"], item["key"])
+        assert eligible[8]["key"] == fork_group[2]["source"]["key"] == "fixture-fork"
+        assert setup(db, eligible[8]["version"], eligible[8]["key"])
     index = next(
         i
         for i, chapter in enumerate(course["chapters"])
