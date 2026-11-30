@@ -64,6 +64,50 @@ def owned_pin(path, monkeypatch, *, black=False, relative=False, unknown_history
     return db, result["evidence_ids"][0]
 
 
+def _source_deadline_workflow(db, evidence, monkeypatch):
+    from chess_coach import objective_pin_snapshot, pin_observation
+    from chess_coach.unified_sources import resolve_source
+
+    def resolve(*, check=None):
+        return resolve_source(db, "own-game", VERSION, str(evidence), subject=SUBJECT, check=check)
+
+    expected = resolve()
+    changes = db.connection.total_changes
+
+    def interrupt(module):
+        original = module.proven
+        inside = [False]
+
+        def checked():
+            if inside[0]:
+                raise TimeoutError("pin source deadline")
+
+        def proving(*args, **kwargs):
+            check = kwargs["check"]
+            calls = [0]
+
+            def in_proof():
+                calls[0] += 1
+                inside[0] = calls[0] >= 3
+                check()
+
+            kwargs["check"] = in_proof
+            try:
+                return original(*args, **kwargs)
+            finally:
+                inside[0] = False
+
+        with monkeypatch.context() as patch:
+            patch.setattr(module, "proven", proving)
+            with pytest.raises(TimeoutError, match="pin source deadline"):
+                resolve(check=checked)
+        assert db.connection.total_changes == changes
+        assert resolve() == expected
+
+    interrupt(pin_observation)
+    interrupt(objective_pin_snapshot)
+
+
 def begin(db, evidence, attempt="pin"):
     return start(
         db,
@@ -134,6 +178,8 @@ def test_alternative_pin_is_proved_without_rewriting_response_or_learning(
         assert nested[0]
 
     db, evidence = owned_pin(tmp_path / "owned.sqlite", monkeypatch, black=black)
+    if not black:
+        _source_deadline_workflow(db, evidence, monkeypatch)
     before = {
         name: db.connection.execute(f"SELECT COUNT(*) FROM {name}").fetchone()[0]
         for name in (

@@ -8,7 +8,7 @@ from .pin_geometry import pins
 from .pin_proof import proven
 
 
-def observe(board, played, best_line, played_line):
+def observe(board, played, best_line, played_line, *, check=None):
     try:
         actual = chess.Move.from_uci(played)
     except ValueError:
@@ -16,7 +16,7 @@ def observe(board, played, best_line, played_line):
     if actual not in board.legal_moves:
         return None
     geometry = pins(board, actual)
-    results = proven(board, actual)
+    results = proven(board, actual, check=check)
     if results:
         return {"kind": results[0]["type"], "outcome": "success", "proof": results[0]}
     return _unresolved(board, actual, best_line, geometry)

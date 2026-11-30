@@ -27,7 +27,9 @@ from .related_pin_prevent_display import available as pin_capture_available
 from .rook_plan_current import currentness as rook_currentness
 
 
-def inspect_evidence(db: Database, evidence_id: int, *, _history=None, _fork_check=None) -> dict:
+def inspect_evidence(
+    db: Database, evidence_id: int, *, _history=None, _fork_check=None, _pin_check=None
+) -> dict:
     row = evidence_row(db, evidence_id)
     result = _summary(row)
     result["context"] = decode(row["context_json"])
@@ -60,7 +62,9 @@ def inspect_evidence(db: Database, evidence_id: int, *, _history=None, _fork_che
     result["king_safety_currentness"] = king_safety_currentness(db, result, _history=_history)
     result["pawn_structure_currentness"] = structure_currentness(db, result, _history=_history)
     for operation in ("execute", "prevent"):
-        pin, currentness, pin_fen = current_pin(db, result, operation, _history=_history)
+        pin, currentness, pin_fen = current_pin(
+            db, result, operation, _history=_history, _check=_pin_check
+        )
         if currentness:
             result["pin_explanation"] = explain_pin(pin, pin_fen)
             result["pin_source_currentness"] = currentness
