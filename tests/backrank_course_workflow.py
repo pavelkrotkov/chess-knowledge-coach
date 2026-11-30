@@ -584,6 +584,42 @@ def mixed_workflow(tmp_path, monkeypatch, *, selected):
     assert b'value="fork:execute"> Finding forks</label>' in page.data
     assert b"select on its own" not in page.data
     assert b"Ungraded rehearsal" in page.data and deliveries("served") > 0
+    from tests.native_pair_probe import Forms
+
+    forms = Forms()
+    forms.feed(page.get_data(as_text=True))
+    assert not any(item.get("source_type") == "own-game" for item in forms.forms)
+    fork = course_groups(course)[kinds.index("fork")][1]
+    fork_index = course["chapters"].index(fork)
+    sessions_before = db.connection.execute("SELECT COUNT(*) FROM unified_sessions").fetchone()[0]
+    fork_page = client.get(
+        f"/coaching/tactical-course?chapter={fork_index}",
+        base_url="https://coach.invalid",
+        headers=headers,
+    )
+    assert (
+        db.connection.execute("SELECT COUNT(*) FROM unified_sessions").fetchone()[0]
+        == sessions_before
+    )
+    forms = Forms()
+    forms.feed(fork_page.get_data(as_text=True))
+    owned_forms = [item for item in forms.forms if item.get("source_type") == "own-game"]
+    assert len(owned_forms) == 1
+    owned_form = owned_forms[0]
+    assert (owned_form["version"], owned_form["key"]) == (
+        fork["source"]["version"],
+        fork["source"]["key"],
+    )
+    assert b"Practice this position in the coach" in fork_page.data
+    assert b'<form method="post" action="/unified/start">' in fork_page.data
+    assert b"Find unfamiliar fork practice" in fork_page.data
+    started = client.post(
+        "/unified/start",
+        data=owned_form,
+        base_url="https://coach.invalid",
+        headers=headers | {"Origin": "https://coach.invalid"},
+    )
+    assert started.status_code == 303 and "/unified/" in started.location
     download = client.get(
         "/coaching/tactical-course?download=1&version=" + offer["hash"],
         base_url="https://coach.invalid",

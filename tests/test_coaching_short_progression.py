@@ -218,6 +218,32 @@ def test_private_card_rotates_only_after_complete_unassisted_rehearsal(tmp_path,
         assert page.status_code == 200
         assert f"/evidence/{evidence}/related-mates".encode() in page.data
 
+        from tests.native_pair_probe import Forms
+
+        worked = selected_course["preview"]["chapters"][1]["source"]
+        course_client = course_app.test_client()
+        worked_page = course_client.get(
+            f"/coaching/tactical-course?version={candidate_hash}&chapter=1",
+            base_url="https://coach.invalid",
+            headers={"Tailscale-User-Login": "login"},
+        )
+        forms = Forms()
+        forms.feed(worked_page.get_data(as_text=True))
+        owned_forms = [item for item in forms.forms if item.get("source_type") == "own-game"]
+        assert len(owned_forms) == 1
+        owned_form = owned_forms[0]
+        assert (owned_form["version"], owned_form["key"]) == (worked["version"], worked["key"])
+        assert b"Practice this position in the coach" in worked_page.data
+        assert b'<form method="post" action="/unified/start">' in worked_page.data
+        assert b"Find unfamiliar mate practice" in worked_page.data
+        started = course_client.post(
+            "/unified/start",
+            data=owned_form,
+            base_url="https://coach.invalid",
+            headers={"Tailscale-User-Login": "login", "Origin": "https://coach.invalid"},
+        )
+        assert started.status_code == 303 and "/unified/" in started.location
+
         # Compare the complete bounded pair with and without history reuse.
         import chess_coach.learner_context as learner_context
         import chess_coach.preview_history as history_module
