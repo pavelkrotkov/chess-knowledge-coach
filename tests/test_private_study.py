@@ -302,6 +302,45 @@ def test_private_publication_reconciles_timeouts_and_rejects_public_destination(
     assert exposure_check(generic_db, "learner", prompt_key(chess.STARTING_FEN)) == (
         "legacy_coverage_unknown"
     )
+
+    # A fully mapped legacy course can retain exact positions without inventing a delivery time.
+    from chess_coach.tactical_study_exposure import verified as verify_chapter
+
+    legacy_intent = json.loads(generic_saved)
+    for item in legacy_intent["tactical_delivery"]["chapters"].values():
+        item.update(pending_at=None, verified_at=None, historical_unknown=True)
+    generic_intent.write_text(json.dumps(legacy_intent))
+    known = prompt_key(chess.STARTING_FEN)
+    other_board = chess.Board()
+    other_board.push_san("a3")
+    unrelated = prompt_key(other_board.fen())
+    assert exposure_check(generic_db, "learner", known) == "publication_time_unknown"
+    assert exposure_check(generic_db, "learner", known, answered_at="2000-01-01T00:00:00Z") == (
+        "publication_time_unknown"
+    )
+    assert exposure_check(generic_db, "learner", unrelated) == "not_recorded"
+    assert exposure_check(generic_db, "other", known) == "not_recorded"
+
+    legacy_entries = legacy_intent["tactical_delivery"]["chapters"]
+    uncovered_entry = legacy_entries.pop("1")
+    generic_intent.write_text(json.dumps(legacy_intent))
+    assert exposure_check(generic_db, "learner", unrelated) == "publication_time_unknown"
+    legacy_entries["1"] = uncovered_entry
+    legacy_entries["0"].pop("historical_unknown")
+    generic_intent.write_text(json.dumps(legacy_intent))
+    assert exposure_check(generic_db, "learner", unrelated) == "coverage_unavailable"
+    legacy_entries["0"]["historical_unknown"] = True
+    verify_chapter(legacy_intent, 0, chapters[0])
+    assert "historical_unknown" not in legacy_entries["0"]
+    assert legacy_entries["0"]["pending_at"] is None and legacy_entries["0"]["verified_at"]
+    generic_intent.write_text(json.dumps(legacy_intent))
+    assert exposure_check(generic_db, "learner", known) == "provided"
+    assert exposure_check(generic_db, "learner", known, answered_at="2000-01-01T00:00:00Z") == (
+        "publication_time_unknown"
+    )
+    legacy_entries["0"]["historical_unknown"] = True
+    generic_intent.write_text(json.dumps(legacy_intent))
+    assert exposure_check(generic_db, "learner", unrelated) == "coverage_unavailable"
     generic_intent.write_bytes(generic_saved)
     generic_db.close()
 

@@ -37,4 +37,5 @@ def verified(state, index, chapter):
     if entry["chapter_hash"] != digest(chapter["pgn"]):
         raise StudyError("tactical exposure chapter changed")
     if entry["verified_at"] is None:
+        entry.pop("historical_unknown", None)
         entry["verified_at"] = datetime.now(UTC).isoformat()
