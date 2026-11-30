@@ -158,13 +158,16 @@ def replace_config(config):
     return replace(config, network_retries=1, network_sleep=120, network_seconds=180)
 
 
-def test_due_retry_runs_during_analysis_and_survives_reopen(tmp_path, monkeypatch):
+def test_due_retry_runs_during_analysis_and_survives_reopen(tmp_path, monkeypatch, capsys):
     import threading
 
     from chess_coach.pipeline_sync import sync_result
     from chess_coach.pipeline_work import run_analysis
 
-    db, config, clock = setup(tmp_path, monkeypatch)
+    project = tmp_path / "project"
+    data = project / ".runtime" / "data"
+    data.mkdir(parents=True)
+    db, config, clock = setup(data, monkeypatch)
     add_game(db, 1, clock())
     started = threading.Event()
     release = threading.Event()
@@ -189,9 +192,10 @@ def test_due_retry_runs_during_analysis_and_survives_reopen(tmp_path, monkeypatc
     limited = httpx.MockTransport(lambda request: httpx.Response(429))
     first = process_pipeline(db, config, transport=limited, clock=clock)
     assert first["sync"]["status"] == "waiting"
+    _scheduled_storage_and_capture_scope(db, project, monkeypatch, capsys)
     monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", lambda _: SlowEngine())
     db.close()
-    db = Database(tmp_path / "coach.sqlite")
+    db = Database(data / "coach.sqlite")
     calls = []
 
     def success(request):
@@ -214,3 +218,64 @@ def test_due_retry_runs_during_analysis_and_survives_reopen(tmp_path, monkeypatc
         release.set()
         worker.join(20)
     assert not worker.is_alive() and not errors
+
+
+def _scheduled_storage_and_capture_scope(db, project, monkeypatch, capsys):
+    from types import SimpleNamespace
+
+    from chess_coach import ops_retry, ops_worker
+    from chess_coach.objective_work_scope import require_capture_scope
+
+    pending = [{"objective_version": "capture-target-v1"}]
+    with pytest.raises(ValueError, match="explicit --project-root"):
+        require_capture_scope(db, pending, "learner")
+    before = db.path.read_bytes()
+    retry_until = pipeline_status(db)["health"]["retry_until"]
+    calls = []
+
+    with monkeypatch.context() as patch:
+        patch.setenv("CHESS_PROJECT_ROOT", str(project))
+        patch.setenv("LICHESS_USERNAME", "learner")
+        patch.delenv("CHESS_SCHEMA_COMPAT", raising=False)
+        patch.setattr(sys, "argv", ["scheduled"])
+        patch.setattr(ops_worker, "database_path", lambda: db.path)
+        patch.setattr(ops_worker, "_release_root", lambda: project)
+        patch.setattr(ops_retry, "database_path", lambda: db.path)
+        patch.setattr(
+            ops_worker.shutil,
+            "disk_usage",
+            lambda _root: SimpleNamespace(free=ops_worker.WORKING_BYTES + ops_worker.RESERVE + 1),
+        )
+        patch.setattr(
+            ops_worker,
+            "allocated",
+            lambda *_args: (
+                ops_worker.PROJECT_LIMIT - ops_worker.RESERVE - ops_worker.WORKING_BYTES + 1
+            ),
+        )
+        patch.setattr(ops_worker, "cli_main", lambda **_kwargs: calls.append("worker"))
+        patch.setattr(ops_retry, "sync_result", lambda *_args, **_kwargs: None)
+        open_database = ops_retry.Database
+
+        def retry_database(*args, **kwargs):
+            calls.append("retry_open")
+            return open_database(*args, **kwargs)
+
+        def capture_queue(opened, subject):
+            require_capture_scope(opened, pending, subject)
+            calls.append(("capture", opened.capture_root))
+
+        patch.setattr(ops_retry, "Database", retry_database)
+        patch.setattr(ops_retry, "process_objectives", capture_queue)
+        ops_worker.main()
+        ops_retry.main()
+        assert calls == [] and sys.argv == ["scheduled"]
+        assert db.path.read_bytes() == before
+        assert pipeline_status(db)["health"]["retry_until"] == retry_until
+        assert capsys.readouterr().out.count('"storage_capacity"') == 2
+
+        patch.setattr(ops_worker, "allocated", lambda *_args: 0)
+        ops_worker.main()
+        ops_retry.main()
+        assert calls == ["worker", "retry_open", ("capture", project.resolve())]
+        assert pipeline_status(db)["health"]["retry_until"] == retry_until

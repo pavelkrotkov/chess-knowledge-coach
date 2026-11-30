@@ -4,7 +4,7 @@ import os
 
 from .db import Database
 from .objective_worker import process as process_objectives
-from .ops_worker import database_path
+from .ops_worker import admit_storage, database_path, project_root
 from .pipeline_config import PipelineConfig
 from .pipeline_sync import sync_result
 from .schema_compat import configured
@@ -15,7 +15,10 @@ def main() -> None:
     if not learner:
         raise SystemExit("LICHESS_USERNAME is required")
     path = database_path()
-    db = Database(path, compatibility=configured(path))
+    root = project_root()
+    if not admit_storage(root):
+        return
+    db = Database(path, compatibility=configured(path), capture_root=root)
     try:
         result = sync_result(
             db,
