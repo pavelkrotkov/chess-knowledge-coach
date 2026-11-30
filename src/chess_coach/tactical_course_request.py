@@ -79,7 +79,10 @@ def _coalesced(slot, old, directory, database, learner, corpus, chosen, version)
     if not slot.exists() and not slot.is_symlink():
         return False
     if not valid(old, database, learner, corpus):
-        raise ValueError("course request unavailable")
+        from .tactical_course_rollover import preparation
+
+        preparation(directory, old, database, learner, corpus)
+        return False
     if old["state"] in {"queued", "running"} and (
         "offer" not in old or read(directory / SLOT) == old.get("previous_offer")
     ):
