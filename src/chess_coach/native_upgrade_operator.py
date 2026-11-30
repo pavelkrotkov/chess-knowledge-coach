@@ -44,8 +44,12 @@ def main():
         RuntimeError,
         subprocess.SubprocessError,
         zlib.error,
-    ):
-        report = {"status": "refused", "activation_allowed": False}
+    ) as error:
+        report = {
+            "status": "refused",
+            "activation_allowed": False,
+            "error_type": type(error).__name__,
+        }
     print(json.dumps(report, sort_keys=True))
     return 0 if report["status"] == "verified" else 1
 

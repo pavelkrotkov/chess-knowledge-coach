@@ -138,6 +138,18 @@ def _one(root, original, mode):
         argv = [sys.executable, "-I", "-B", "-m", "chess_coach.native_upgrade_operator", *args]
     if mode == "full":
         argv.extend(("--max-page-count", str(len(original) // 4096)))
+    if mode == "success":
+        wrong_consent = argv.copy()
+        wrong_consent[wrong_consent.index("--consent-sha256") + 1] = "f" * 64
+        refused_code, refused_output, refused_error = _run(wrong_consent)
+        assert refused_code == 1
+        assert _json(refused_output, refused_error) == {
+            "status": "refused",
+            "activation_allowed": False,
+            "error_type": "ValueError",
+        }
+        assert target.read_bytes() == original
+        assert [_sha(path) for path in recovery] == hashes
     code, output, error = _run(argv)
     report = _json(output, error)
     assert not report["activation_allowed"]

@@ -221,11 +221,14 @@ def test_due_retry_runs_during_analysis_and_survives_reopen(tmp_path, monkeypatc
 
 
 def _scheduled_storage_and_capture_scope(db, project, monkeypatch, capsys):
+    import subprocess
     from types import SimpleNamespace
 
-    from chess_coach import ops_retry, ops_worker
+    from chess_coach import native_upgrade_capacity, ops_retry, ops_worker, recovery_capacity
     from chess_coach.objective_work_scope import require_capture_scope
+    from chess_coach.recovery_deadline import Deadline
 
+    real_allocated = ops_worker.allocated
     pending = [{"objective_version": "capture-target-v1"}]
     with pytest.raises(ValueError, match="explicit --project-root"):
         require_capture_scope(db, pending, "learner")
@@ -279,3 +282,31 @@ def _scheduled_storage_and_capture_scope(db, project, monkeypatch, capsys):
         ops_retry.main()
         assert calls == ["worker", "retry_open", ("capture", project.resolve())]
         assert pipeline_status(db)["health"]["retry_until"] == retry_until
+
+        timeouts = []
+
+        def nine_second_du(command, **kwargs):
+            assert command[:2] == ["du", "-sk"]
+            timeout = kwargs["timeout"]
+            timeouts.append(timeout)
+            if timeout < 9:
+                raise subprocess.TimeoutExpired(command, timeout)
+            return SimpleNamespace(stdout="1\tfixture\n")
+
+        calls.clear()
+        stable = db.path.read_bytes()
+        capsys.readouterr()
+        with patch.context() as slow:
+            slow.setattr(ops_worker, "allocated", real_allocated)
+            slow.setattr(recovery_capacity.subprocess, "run", nine_second_du)
+            slow.setattr(sys, "argv", ["scheduled-slow"])
+            admitted = native_upgrade_capacity.admission(project, db.path, 1, 1, Deadline(60))
+            assert admitted["project_allocated_bytes"] == 1024
+            ops_worker.main()
+            ops_retry.main()
+            assert timeouts[0] > 9 and all(value < 9 for value in timeouts[1:])
+            assert len(timeouts) == 3
+            assert calls == [] and sys.argv == ["scheduled-slow"]
+            assert db.path.read_bytes() == stable
+            assert pipeline_status(db)["health"]["retry_until"] == retry_until
+            assert capsys.readouterr().out.count('"storage_capacity"') == 2
