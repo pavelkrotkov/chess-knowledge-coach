@@ -23,6 +23,8 @@ from .tactical_course import (
     PREVIOUS_VERSION,
     PROTECTION_POLICY,
     PROTECTION_VERSION,
+    SELECTED_BACKRANK_POLICY,
+    SELECTED_BACKRANK_VERSION,
     SELECTED_FORK_POLICY,
     SELECTED_FORK_ROLES_POLICY,
     SELECTED_FORK_ROLES_VERSION,
@@ -73,6 +75,7 @@ def preview(envelope, expected):
         ),
         "local-tactical-course-export-v17": (DEFAULT_MATE_VERSION, DEFAULT_MATE_POLICY),
         "local-tactical-course-export-v18": (SELECTED_MATE_VERSION, SELECTED_MATE_POLICY),
+        "local-tactical-course-export-v19": (SELECTED_BACKRANK_VERSION, SELECTED_BACKRANK_POLICY),
         "local-tactical-course-export-v16": (MIXED_SELECTED_VERSION, MIXED_SELECTED_POLICY),
         "local-tactical-course-export-v15": (
             DEFAULT_PROTECTION_ROLES_VERSION,

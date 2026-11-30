@@ -140,7 +140,7 @@ def test_private_pipeline_facts_cli_browser_and_stale(tmp_path, monkeypatch, cap
 
 
 @pytest.mark.skipif(not os.access("/usr/games/stockfish", os.X_OK), reason="Stockfish unavailable")
-def test_real_engine_pipeline_mate_inspection(tmp_path):
+def test_real_engine_pipeline_mate_inspection(tmp_path, monkeypatch):
     pgn = f'''[Event "Synthetic"]
 [White "fixture_a"]
 [Black "fixture_b"]
@@ -161,3 +161,6 @@ def test_real_engine_pipeline_mate_inspection(tmp_path):
     report = inspect_mate(db, 1, learner="fixture_a")
     assert report["status"] == "current" and report["immediate_mate_not_played"]
     assert report["proof"]["status"] == "proved"
+    from tests.backrank_course_workflow import workflow
+
+    workflow(tmp_path, monkeypatch)

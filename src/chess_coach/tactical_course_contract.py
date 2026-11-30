@@ -1,6 +1,7 @@
 """Immutable tactical-course versions, policies, and selection contracts."""
 
-from .tactical_course_choice import from_pairs
+from .tactical_course_choice import BACKRANK_PAIR
+from .tactical_course_choice import from_pairs as from_pairs
 from .tactical_course_selection import CURRENT_PAIRS, PAIRS
 
 LEGACY_VERSION = "local-tactical-course-v1"
@@ -39,6 +40,8 @@ DEFAULT_MATE_VERSION = "local-tactical-course-v17"
 DEFAULT_MATE_POLICY = "provisional-recurring-tactics-v17"
 SELECTED_MATE_VERSION = "local-tactical-course-v18"
 SELECTED_MATE_POLICY = "provisional-recurring-tactics-v18"
+SELECTED_BACKRANK_VERSION = "local-tactical-course-v19"
+SELECTED_BACKRANK_POLICY = "provisional-recurring-tactics-v19"
 MATE_ROLE_VERSIONS = {DEFAULT_MATE_VERSION, SELECTED_MATE_VERSION}
 # Only selected fork versions use the eight-second slice; the default keeps two seconds.
 FORK_VERSIONS = {SELECTED_FORK_VERSION, SELECTED_FORK_ROLES_VERSION}
@@ -58,6 +61,7 @@ ROLE_COURSE_VERSIONS = {
     DEFAULT_PROTECTION_ROLES_VERSION,
     MIXED_SELECTED_VERSION,
     *MATE_ROLE_VERSIONS,
+    SELECTED_BACKRANK_VERSION,
 }
 FORK_PAIR = ("fork", "execute")
 CONTRACTS = {
@@ -78,6 +82,7 @@ CONTRACTS = {
     MIXED_SELECTED_VERSION: (MIXED_SELECTED_POLICY, None),
     DEFAULT_MATE_VERSION: (DEFAULT_MATE_POLICY, CURRENT_PAIRS),
     SELECTED_MATE_VERSION: (SELECTED_MATE_POLICY, None),
+    SELECTED_BACKRANK_VERSION: (SELECTED_BACKRANK_POLICY, [BACKRANK_PAIR]),
     SELECTED_PROTECTION_ROLES_VERSION: (
         SELECTED_PROTECTION_ROLES_POLICY,
         [("hanging_piece", "prevent")],
@@ -92,6 +97,7 @@ SELECTED = {
     SELECTED_PROTECTION_ROLES_VERSION,
     MIXED_SELECTED_VERSION,
     SELECTED_MATE_VERSION,
+    SELECTED_BACKRANK_VERSION,
     *FORK_VERSIONS,
     *NAMED,
 }
@@ -106,15 +112,6 @@ MODERN = {PROTECTION_VERSION, VERSION, SELECTED_VERSION, *THEMATIC}
 
 
 def pairs_for(kind, saved_pairs):
-    contract = CONTRACTS[kind]
-    if kind not in SELECTED:
-        return contract[1]
-    result = from_pairs(saved_pairs)
-    if kind == MIXED_SELECTED_VERSION and len(result) < 2:
-        raise ValueError("mixed selection requires multiple pairs")
-    required = [("hanging_piece", "execute")] if kind in NAMED else contract[1]
-    if required is not None and result != required:
-        raise ValueError(
-            "named capture selection differs" if kind in NAMED else "selected fork differs"
-        )
-    return result
+    from .tactical_course_policy import pairs_for as admit
+
+    return admit(kind, saved_pairs)

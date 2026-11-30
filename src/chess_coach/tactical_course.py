@@ -10,7 +10,11 @@ from .tactical_course_budget import (
     PreviewUnavailable,
 )
 from .tactical_course_choice import SLICE_SECONDS as SELECTED_SECONDS
-from .tactical_course_choice import WORK_POLICY, check_budget, pairs
+from .tactical_course_choice import (
+    WORK_POLICY,
+    check_budget,
+    pairs,
+)
 from .tactical_course_contract import (
     CONTRACTS,
     DEFAULT_FORK_POLICY,
@@ -37,6 +41,8 @@ from .tactical_course_contract import (
     PROTECTION_VERSION,
     QUALIFIED_FORK_VERSIONS,
     ROLE_COURSE_VERSIONS,
+    SELECTED_BACKRANK_POLICY,
+    SELECTED_BACKRANK_VERSION,
     SELECTED_FORK_POLICY,
     SELECTED_FORK_ROLES_POLICY,
     SELECTED_FORK_ROLES_VERSION,
@@ -56,6 +62,7 @@ from .tactical_course_contract import (
     VERSION,
 )
 from .tactical_course_patterns import MAX_PATTERNS, assemble
+from .tactical_course_policy import policy as _policy
 from .tactical_course_protection import PER_BAND
 from .tactical_course_readiness import selection as readiness_selection
 from .tactical_course_selection import CURRENT_PAIRS as CURRENT_PAIRS
@@ -93,6 +100,8 @@ __all__ = [
     "PROTECTION_VERSION",
     "QUALIFIED_FORK_VERSIONS",
     "ROLE_COURSE_VERSIONS",
+    "SELECTED_BACKRANK_POLICY",
+    "SELECTED_BACKRANK_VERSION",
     "SELECTED_FORK_POLICY",
     "SELECTED_FORK_ROLES_POLICY",
     "SELECTED_FORK_ROLES_VERSION",
@@ -126,23 +135,6 @@ __all__ = [
     "preview_hash",
     "readiness_selection",
 ]
-
-
-def _policy(selected):
-    if selected is None:
-        version = DEFAULT_MATE_VERSION
-        return version, *CONTRACTS[version], None
-    chosen = pairs(selected)
-    versions = {
-        (("hanging_piece", "execute"),): SELECTED_ROLES_VERSION,
-        (FORK_PAIR,): SELECTED_FORK_ROLES_VERSION,
-        (("hanging_piece", "prevent"),): SELECTED_PROTECTION_ROLES_VERSION,
-    }
-    default = MIXED_SELECTED_VERSION if len(chosen) > 1 else THEMATIC_SELECTED_VERSION
-    version = versions.get(tuple(chosen), default)
-    if any(skill in {"mate_in_one", "calculation"} for skill, _ in chosen):
-        version = SELECTED_MATE_VERSION
-    return version, CONTRACTS[version][0], chosen, SELECTED_SECONDS
 
 
 def build(db, subject, corpus, *, budget=None, selected=None):
@@ -182,6 +174,7 @@ def build(db, subject, corpus, *, budget=None, selected=None):
             *MATE_ROLE_VERSIONS,
         },
         mate=version in MATE_ROLE_VERSIONS,
+        backrank=version == SELECTED_BACKRANK_VERSION,
     )
     budget.check()
     _check_empty(patterns, selected, coverage, unavailable, chosen)
