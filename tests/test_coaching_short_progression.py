@@ -139,12 +139,15 @@ def test_private_card_rotates_only_after_complete_unassisted_rehearsal(tmp_path,
         db.connection.execute("UPDATE puzzle_corpora SET state=? WHERE id=?", ("ready", corpus))
         db.connection.commit()
         default_course = build(db, SUBJECT, "test")
-        assert default_course["kind"] == "local-tactical-course-v17"
-        assert [item["role"] for item in default_course["preview"]["chapters"]] == [
-            "explanation",
-            "worked",
-            "practice",
-        ], default_course["preview"]["selection"]["unavailable"]
+        legacy_course = build(db, SUBJECT, "test", request_version="tactical-course-request-v1")
+        assert default_course["kind"] == "local-tactical-course-v20"
+        assert legacy_course["kind"] == "local-tactical-course-v17"
+        for course in (default_course, legacy_course):
+            assert [item["role"] for item in course["preview"]["chapters"]] == [
+                "explanation",
+                "worked",
+                "practice",
+            ], course["preview"]["selection"]["unavailable"]
         selected_course = build(db, SUBJECT, "test", selected=["calculation:execute"])
         assert selected_course["kind"] == "local-tactical-course-v18"
         assert [item["role"] for item in selected_course["preview"]["chapters"]] == [

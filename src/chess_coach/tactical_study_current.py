@@ -9,11 +9,13 @@ from .fact_fingerprint import canonical
 from .opening_queue_location import scope
 from .schema_compat import readonly
 from .tactical_course import (
+    DEFAULT_BACKRANK_VERSION,
     DEFAULT_FORK_VERSION,
     DEFAULT_MATE_VERSION,
     DEFAULT_PROTECTION_ROLES_VERSION,
     DEFAULT_ROLES_VERSION,
     FORK_VERSIONS,
+    MIXED_BACKRANK_VERSION,
     MIXED_SELECTED_VERSION,
     NAMED_VERSION,
     SELECTED_BACKRANK_VERSION,
@@ -53,6 +55,7 @@ def revalidate(
                 SELECTED_ROLES_VERSION,
                 SELECTED_PROTECTION_ROLES_VERSION,
                 MIXED_SELECTED_VERSION,
+                MIXED_BACKRANK_VERSION,
                 SELECTED_MATE_VERSION,
                 SELECTED_BACKRANK_VERSION,
                 *FORK_VERSIONS,
@@ -70,6 +73,8 @@ def revalidate(
                 DEFAULT_FORK_VERSION,
                 DEFAULT_PROTECTION_ROLES_VERSION,
                 DEFAULT_MATE_VERSION,
+                DEFAULT_BACKRANK_VERSION,
+                MIXED_BACKRANK_VERSION,
                 SELECTED_MATE_VERSION,
                 SELECTED_BACKRANK_VERSION,
                 MIXED_SELECTED_VERSION,

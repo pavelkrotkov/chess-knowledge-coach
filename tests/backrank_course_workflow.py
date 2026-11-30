@@ -21,6 +21,8 @@ from chess_coach.tactical_course_budget import Budget
 from chess_coach.tactical_course_choice import from_pairs, normalize
 from chess_coach.tactical_course_contract import (
     CONTRACTS,
+    DEFAULT_BACKRANK_VERSION,
+    MIXED_BACKRANK_VERSION,
     MIXED_SELECTED_VERSION,
     NAMED,
     SELECTED,
@@ -89,7 +91,7 @@ def sources(db):
     return evidence
 
 
-def corpus(db):
+def corpus(db, *, include_fork=False):
     cursor = db.connection.execute(
         "INSERT INTO puzzle_corpora(version,source,checksum,state) VALUES(?,?,?,?)",
         (CORPUS, "synthetic-fixture", "synthetic-checksum", "staging"),
@@ -114,6 +116,25 @@ def corpus(db):
         "INSERT INTO puzzle_themes VALUES(?,?,?,?)",
         (corpus_id, "fixed_candidate", "defensiveMove", 1600),
     )
+    if include_fork:
+        db.connection.execute(
+            """INSERT INTO puzzles(puzzle_id,corpus_id,fen,source,solution,rating,
+            rating_deviation,themes_json,objective) VALUES(?,?,?,?,?,?,?,?,?)""",
+            (
+                "fixture-fork",
+                corpus_id,
+                "r3k3/7p/8/1N6/8/8/6P1/7K b - - 0 1",
+                "https://example.invalid",
+                "h7h6 b5c7 e8f8 c7a8",
+                1200,
+                80,
+                '["fork"]',
+                "unknown",
+            ),
+        )
+        db.connection.execute(
+            "INSERT INTO puzzle_themes VALUES(?,?,?,?)", (corpus_id, "fixture-fork", "fork", 1200)
+        )
     db.connection.execute("UPDATE puzzle_corpora SET state=? WHERE id=?", ("ready", corpus_id))
     db.connection.commit()
     board = chess.Board(CANDIDATE)
@@ -123,7 +144,7 @@ def corpus(db):
 
 def historical_contracts():
     for kind, (_, required) in CONTRACTS.items():
-        if kind == SELECTED_BACKRANK_VERSION:
+        if kind in {SELECTED_BACKRANK_VERSION, DEFAULT_BACKRANK_VERSION, MIXED_BACKRANK_VERSION}:
             continue
         pairs = required or [("hanging_piece", "execute")]
         if kind == MIXED_SELECTED_VERSION:
@@ -141,6 +162,13 @@ def historical_contracts():
     assert pairs_for(SELECTED_BACKRANK_VERSION, [["back_rank", "prevent"]]) == [
         ("back_rank", "prevent")
     ]
+    mixed = [["fork", "execute"], ["back_rank", "prevent"]]
+    assert pairs_for(MIXED_BACKRANK_VERSION, mixed) == [tuple(pair) for pair in mixed]
+    for invalid in (mixed[::-1], mixed[1:], mixed + mixed):
+        with pytest.raises(ValueError):
+            pairs_for(MIXED_BACKRANK_VERSION, invalid)
+    with pytest.raises(ValueError):
+        from_pairs(mixed)
 
 
 def workflow(tmp_path, monkeypatch):
@@ -242,6 +270,8 @@ def workflow(tmp_path, monkeypatch):
         publish_locked(root, root / ".runtime/planning" / offer["file"], offer["hash"])
     assert (provider.created, len(provider.uploaded)) == before
     db.close()
+    mixed_workflow(tmp_path, monkeypatch, selected=None)
+    mixed_workflow(tmp_path, monkeypatch, selected=["fork:execute", "back_rank:prevent"])
 
 
 def publish_to_local_provider(root, offer, course, monkeypatch):
@@ -274,8 +304,198 @@ def publish_to_local_provider(root, offer, course, monkeypatch):
     path = root / ".runtime/planning" / offer["file"]
     tactical_session.prepare_locked(root, path, offer["hash"])
     tactical_session.publish_locked(root, path, offer["hash"])
-    assert [item["mode"] for item in provider.uploaded] == ["conceal"] * 3
-    assert matches(
-        {**course["chapters"][2], "name": provider.uploaded[2]["name"]}, provider.export()
-    )
+    assert [item["mode"] for item in provider.uploaded] == ["conceal"] * len(course["chapters"])
+    for chapter, upload in zip(course["chapters"], provider.uploaded, strict=True):
+        assert matches({**chapter, "name": upload["name"]}, provider.export())
     return provider
+
+
+def fork_sources(db, monkeypatch):
+    import sys
+
+    import chess.engine
+
+    from chess_coach.fork_detector import process_decision
+    from tests.test_fork_pipeline import Engine
+
+    config = PipelineConfig(
+        learner=SUBJECT, engine_path=sys.executable, nodes=100, deep_enabled=False
+    )
+    with monkeypatch.context() as engine:
+        engine.setattr(chess.engine.SimpleEngine, "popen_uci", lambda _: Engine())
+        identity = engine_identity(config.engine_path)
+        for day in (3, 4):
+            board = chess.Board("r3k3/7p/8/1N6/8/8/6P1/7K w - - 0 1")
+            game = chess.pgn.Game.from_board(board)
+            game.headers.update(
+                White=SUBJECT,
+                Black="fixture_opponent",
+                Result="*",
+                UTCDate=f"2026.01.0{day}",
+                UTCTime="12:00:00",
+            )
+            game.add_variation(board.parse_uci("h1g1")).add_variation(chess.Move.from_uci("e8f8"))
+            assert ingest_pgn(db, str(game))["games"] == 1
+            game_id = db.connection.execute("SELECT max(id) FROM games").fetchone()[0]
+            position = db.connection.execute(
+                "SELECT id FROM positions WHERE game_id=? AND ply=1", (game_id,)
+            ).fetchone()[0]
+            assert (
+                run_analysis(db, game_id, game_input(db, game_id), config, identity)["status"]
+                == "complete"
+            )
+            assert process_decision(db, position, SUBJECT)["outcome"] == "failure"
+
+
+def old_requests(db, root):
+    from chess_coach.opening_queue_files import read
+    from chess_coach.opening_queue_location import location
+    from chess_coach.opening_queue_lock import lock
+    from chess_coach.opening_queue_write import write
+    from chess_coach.tactical_course_offer import PREPARE_SLOT
+    from chess_coach.tactical_course_request import (
+        BACKRANK_VERSION,
+        DEFAULT_BACKRANK_VERSION,
+        SELECTED_VERSION,
+        VERSION,
+    )
+
+    enqueue(db, root, SUBJECT, CORPUS)
+    directory, _ = location(db, root, SUBJECT)
+    slot = directory / PREPARE_SLOT
+    with lock(directory):
+        item = read(slot)
+        assert item["version"] == DEFAULT_BACKRANK_VERSION
+        item["version"] = VERSION
+        write(slot, item)
+    with pytest.raises(ValueError):
+        enqueue(db, root, SUBJECT, CORPUS)
+    assert read(slot) == item
+    prepare(db, SUBJECT, root)
+    assert read(slot)["state"] == "complete"
+    assert offered(root, db.path, SUBJECT, CORPUS)[1]["kind"] == "local-tactical-course-export-v17"
+    enqueue(db, root, SUBJECT, CORPUS, selected=["fork:execute"])
+    assert read(slot)["version"] == SELECTED_VERSION
+    prepare(db, SUBJECT, root)
+    assert read(slot)["state"] == "complete"
+    assert offered(root, db.path, SUBJECT, CORPUS)[1]["kind"] == "local-tactical-course-export-v12"
+    enqueue(db, root, SUBJECT, CORPUS, selected=["back_rank:prevent"])
+    assert read(slot)["version"] == BACKRANK_VERSION
+    prepare(db, SUBJECT, root)
+    assert read(slot)["state"] == "complete"
+    assert offered(root, db.path, SUBJECT, CORPUS)[1]["kind"] == "local-tactical-course-export-v19"
+
+
+def mixed_workflow(tmp_path, monkeypatch, *, selected):
+    from chess_coach.opening_queue_files import read
+    from chess_coach.opening_queue_location import location
+    from chess_coach.tactical_course_offer import PREPARE_SLOT
+    from chess_coach.tactical_course_request import (
+        DEFAULT_BACKRANK_VERSION as DEFAULT_REQUEST_VERSION,
+    )
+    from chess_coach.tactical_course_request import MIXED_BACKRANK_VERSION as MIXED_REQUEST_VERSION
+    from chess_coach.tactical_export_groups import course_groups
+    from chess_coach.tactical_study_session import publish_locked
+
+    root, path = project(tmp_path, "backrank-mixed" if selected else "backrank-default")
+    db = Database(path, capture_root=root)
+    db.initialize()
+    fork_sources(db, monkeypatch)
+    evidence = sources(db)
+    candidate = corpus(db, include_fork=True)
+    monkeypatch.setenv("CHESS_DB", str(path))
+    monkeypatch.setenv("CHESS_SUBJECT", SUBJECT)
+    monkeypatch.setenv("CHESS_CORPUS", CORPUS)
+    if selected is None:
+        old_requests(db, root)
+    enqueue(db, root, SUBJECT, CORPUS, selected=selected)
+    directory, _ = location(db, root, SUBJECT)
+    request = read(directory / PREPARE_SLOT)
+    assert request["version"] == (MIXED_REQUEST_VERSION if selected else DEFAULT_REQUEST_VERSION)
+    if selected:
+        assert request["selection"] == ["fork:execute", "back_rank:prevent"]
+    prepare(db, SUBJECT, root)
+    assert read(directory / PREPARE_SLOT)["state"] == "complete"
+    offer, course = offered(root, path, SUBJECT, CORPUS)
+    assert course["kind"] == (
+        "local-tactical-course-export-v21" if selected else "local-tactical-course-export-v20"
+    )
+    kinds = [pattern["kind"] for pattern in course["patterns"]]
+    assert kinds.index("back_rank_defense") < kinds.index("fork")
+    assert len(course["patterns"]) <= 3 and len(course["chapters"]) <= 9
+    for pattern, group in zip(course["patterns"], course_groups(course), strict=True):
+        if pattern["kind"] in {"back_rank_defense", "fork"}:
+            assert [chapter["role"] for chapter in group] == ["explanation", "worked", "practice"]
+            assert pattern["independent_games"] == 2
+    index = next(
+        i
+        for i, chapter in enumerate(course["chapters"])
+        if chapter.get("role") == "practice"
+        and chapter["source"].get("binding", {}).get("motif") == "backrank_defense"
+    )
+    practice = course["chapters"][index]
+    assert practice["source"]["key"] == "fixed_candidate"
+    assert practice["source"]["binding"]["defense_witness"]
+    assert "Ungraded rehearsal" in practice["pgn"]
+    envelope = json.loads((root / ".runtime/planning" / offer["file"]).read_text())
+    assert preview(envelope, offer["hash"])["kind"] == (
+        MIXED_BACKRANK_VERSION if selected else DEFAULT_BACKRANK_VERSION
+    )
+    with revalidate(
+        path, envelope, offer["hash"], project_root=root, subject=SUBJECT, corpus=CORPUS
+    ) as check:
+        check()
+    provider = publish_to_local_provider(root, offer, course, monkeypatch)
+    app = create_app(
+        db_path=path,
+        project_root=root,
+        subject=SUBJECT,
+        actor="fixture",
+        corpus=CORPUS,
+        login="fixture",
+        origin="https://coach.invalid",
+    )
+    client = app.test_client()
+    headers = {"Tailscale-User-Login": "fixture"}
+
+    def deliveries(kind):
+        return db.connection.execute(
+            "SELECT count(*) FROM tactical_exposures WHERE subject=? AND artifact_hash=? AND chapter_index=? AND kind=?",
+            (SUBJECT, offer["hash"], index, kind),
+        ).fetchone()[0]
+
+    assert deliveries("served") == deliveries("download") == 0
+    page = client.get(
+        f"/coaching/tactical-course?chapter={index}",
+        base_url="https://coach.invalid",
+        headers=headers,
+    )
+    assert page.status_code == 200 and b"Practice a back-rank defense" in page.data
+    assert b'value="back_rank:prevent"> Defending your back rank</label>' in page.data
+    assert b'value="fork:execute"> Finding forks</label>' in page.data
+    assert b"select on its own" not in page.data
+    assert b"Ungraded rehearsal" in page.data and deliveries("served") > 0
+    download = client.get(
+        "/coaching/tactical-course?download=1&version=" + offer["hash"],
+        base_url="https://coach.invalid",
+        headers=headers,
+    )
+    assert download.status_code == 200 and practice["pgn"].encode() in download.data
+    assert deliveries("download") > 0 and exposure(db, SUBJECT, candidate) == "provided"
+    budget = Budget(db, slice_seconds=8.0 if selected else None)
+    later = build(db, SUBJECT, CORPUS, budget=budget, selected=selected)
+    assert not any(
+        chapter["source"].get("binding", {}).get("motif") == "backrank_defense"
+        for chapter in later["preview"]["chapters"]
+    )
+    assert any(
+        item["skill"] == "back_rank" for item in later["preview"]["selection"]["unavailable"]
+    )
+    worked = course_groups(course)[kinds.index("back_rank_defense")][1]
+    assert worked["source"]["evidence_id"] in evidence
+    review_evidence(db, worked["source"]["evidence_id"], decision="reject", actor="fixture")
+    before = provider.created, len(provider.uploaded)
+    with pytest.raises(ValueError):
+        publish_locked(root, root / ".runtime/planning" / offer["file"], offer["hash"])
+    assert (provider.created, len(provider.uploaded)) == before
+    db.close()
