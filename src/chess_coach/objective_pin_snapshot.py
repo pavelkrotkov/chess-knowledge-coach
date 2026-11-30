@@ -8,10 +8,10 @@ from .objective_pin_contract import GOAL, OBJECTIVE
 from .pin_proof import proven
 
 
-def snapshot(db, board, evidence, fact):
+def snapshot(db, board, evidence, fact, *, check=None):
     original = fact["payload"]["proof"]
     move = board.parse_uci(original["move"])
-    if original not in proven(board, move):
+    if original not in proven(board, move, check=check):
         raise ValueError("pin certificate changed")
     reviews = evidence["reviews"]
     source = load_source(db, fact["detector_run_id"])

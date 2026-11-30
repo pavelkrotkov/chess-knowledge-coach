@@ -3,6 +3,7 @@
 import chess
 
 from .objective_capture_current import require_protection_scope
+from .objective_pin_contract import VERSION as PIN_VERSION
 from .unified_endgame_sources import VERSIONS as ENDGAME_VERSIONS
 from .unified_endgame_sources import resolve as resolve_endgame
 from .unified_own_game import LEGACY_VERSION, VERSION
@@ -31,6 +32,10 @@ def _current(db, subject, rows, kind, evidence_id, *, check=None, _history=None)
 
 def resolve(db, version, key, subject, *, check=None, _history=None):
     if version in ENDGAME_VERSIONS:
+        if version == PIN_VERSION and check is not None:
+            from .objective_pin_source import resolve as resolve_pin
+
+            return resolve_pin(db, version, key, subject, check=check)
         return resolve_endgame(db, version, key, subject)
     position, kind, suffix = _parts(key)
     rows = _rows(db, subject, position)

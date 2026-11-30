@@ -10,11 +10,13 @@ from .pin_observation import observe as execute
 from .pin_pipeline import VERSION, _names
 
 
-def current_pin(db, evidence, operation, *, _history=None):
+def current_pin(db, evidence, operation, *, _history=None, _check=None):
     _, mapper, _ = _names(operation)
     if evidence["mapping_producer"] == mapper and not mapper_current(db, evidence):
         return {}, "stale", None
     observer = execute if operation == "execute" else defense
+    if operation != "execute":
+        _check = None
     return current_fork(
         db,
         evidence,
@@ -22,6 +24,7 @@ def current_pin(db, evidence, operation, *, _history=None):
         validator=partial(_valid, operation=operation),
         verify=partial(verified_fen, observer=observer),
         _history=_history,
+        _check=_check,
     )
 
 

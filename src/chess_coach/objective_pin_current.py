@@ -7,11 +7,11 @@ from .pin_evidence_identity import mapper_current
 from .pin_pipeline import VERSION
 
 
-def current(db, evidence_id, subject):
+def current(db, evidence_id, subject, *, check=None):
     evidence = _summary(evidence_row(db, evidence_id))
     if not _eligible(evidence, subject) or not mapper_current(db, evidence):
         raise ValueError("pin objective unavailable")
-    evidence = inspect_evidence(db, evidence_id)
+    evidence = inspect_evidence(db, evidence_id, _pin_check=check)
     if evidence["pin_source_currentness"] != "current":
         raise ValueError("pin source unavailable or stale")
     fact = evidence["facts"][0]

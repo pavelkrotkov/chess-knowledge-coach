@@ -11,15 +11,15 @@ from .objective_source_budget import within_budget
 from .pawn_scope import history_known
 
 
-def resolve(db, version, key, subject):
+def resolve(db, version, key, subject, *, check=None):
     if not _valid_key(version, key) or not within_budget(db, int(key), subject):
         raise ValueError("pin objective unavailable")
-    evidence, fact = current(db, int(key), subject)
+    evidence, fact = current(db, int(key), subject, check=check)
     board = decision_board(db, position_row(db, evidence["position_id"]))
     if not history_known(board) or board.fen() != evidence["decision_fen"]:
         raise ValueError("pin history unavailable")
     source = load_source(db, fact["detector_run_id"])
-    result = snapshot(db, board, evidence, fact)
+    result = snapshot(db, board, evidence, fact, check=check)
     require_unchanged(db, evidence, fact, source)
     return result
 
