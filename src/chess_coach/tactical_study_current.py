@@ -2,7 +2,7 @@
 
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 
 from .fact_fingerprint import canonical
@@ -96,7 +96,8 @@ def revalidate(
 
         def check():
             budget.check()
-            with qualified_parent(envelope["export"], expected):
+            parent = qualified_parent(envelope["export"], expected) if options else nullcontext()
+            with parent:
                 current = build(
                     db,
                     subject if subject is not None else os.environ["CHESS_SUBJECT"],
