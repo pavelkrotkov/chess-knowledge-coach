@@ -19,7 +19,7 @@ def verified(path, expected_learner):
     if match is None:
         return None
     state = _read(path)
-    if not valid(state, match.group(1), expected_learner):
+    if not valid(state, match.group(1), expected_learner, whole=True):
         return None
     chapter = entry(state)
     if chapter is None:

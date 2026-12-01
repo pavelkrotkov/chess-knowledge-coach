@@ -16,3 +16,13 @@ def build(items, parent, number, packed):
         "continues_next": number + 1 < len(packed) and items[-1][1] == packed[number + 1][0][1],
     }
     return {**part, "sha256": preview_hash(part)}
+
+
+def target(layout, part):
+    binding = {key: part[key] for key in ("parent_sha256", "number", "count", "indices")}
+    binding["manifest_sha256"] = layout["sha256"]
+    return {
+        "course": {key: value for key, value in part.items() if key != "sha256"},
+        "course_sha256": part["sha256"],
+        "multipart": binding,
+    }

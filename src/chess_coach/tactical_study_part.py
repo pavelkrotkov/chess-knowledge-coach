@@ -1,5 +1,6 @@
 """Derive a publisher target from an exact qualified parent course."""
 
+from .course_part_document import target
 from .course_parts import partition
 from .tactical_export_groups import course_groups
 
@@ -13,13 +14,7 @@ def select(course, parent, requested):
     part = selected(layout, requested)
     if layout["part_count"] == 1:
         raise ValueError("a single course uses its original Study")
-    binding = {key: part[key] for key in ("parent_sha256", "number", "count", "indices")}
-    binding["manifest_sha256"] = layout["sha256"]
-    return {
-        "course": {key: value for key, value in part.items() if key != "sha256"},
-        "course_sha256": part["sha256"],
-        "multipart": binding,
-    }
+    return target(layout, part)
 
 
 def selected(layout, requested):

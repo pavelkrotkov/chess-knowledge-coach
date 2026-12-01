@@ -630,6 +630,61 @@ def test_fork_lesson_uses_rechecked_fact_and_legal_line(tmp_path, monkeypatch):
                 altered = json.loads(json.dumps(pending))
                 altered["tactical_delivery"]["chapters"]["0"]["original_index"] = 0
                 assert not own_part(altered, default_offer["hash"])
+            # The actual browser and bounded worker resume this uncertain selected part.
+            from chess_coach import study_worker
+
+            guarded_default.setenv("LICHESS_STUDY_TOKEN", "fixture-token")
+            guarded_default.setattr(study_worker, "opening_run", lambda *_args: False)
+            payload = {
+                "csrf": csrf,
+                "version": default_offer["hash"],
+                "mode": "part",
+                "manifest_sha256": layout["manifest_sha256"],
+                "number": "2",
+                "sha256": selected["sha256"],
+            }
+            submit = "/coaching/tactical-course/study"
+            post_headers = headers | {"Origin": base}
+            assert (
+                client.post(
+                    submit,
+                    data={**payload, "sha256": "0" * 64},
+                    base_url=base,
+                    headers=post_headers,
+                ).status_code
+                == 409
+            )
+            all_payload = {
+                "csrf": csrf,
+                "version": default_offer["hash"],
+                "mode": "all",
+                "manifest_sha256": layout["manifest_sha256"],
+            }
+            # An operator-originated uncertain import blocks switching before a slot exists.
+            assert (
+                client.post(
+                    submit, data=all_payload, base_url=base, headers=post_headers
+                ).status_code
+                == 409
+            )
+            assert (
+                client.post(submit, data=payload, base_url=base, headers=post_headers).status_code
+                == 303
+            )
+            request_slot = project / ".runtime" / "planning" / "tactical-study-request.json"
+            assert (
+                client.post(
+                    submit, data=all_payload, base_url=base, headers=post_headers
+                ).status_code
+                == 409
+            )
+            study_worker.dispatch(db, LEARNER, project)
+            assert json.loads(request_slot.read_text())["state"] == "complete"
+            partial_page = client.get(
+                "/coaching/tactical-course?part=1", base_url=base, headers=headers
+            )
+            assert b"The full course is not verified complete" in partial_page.data
+            assert b"Open verified private Study" in partial_page.data
             part_result = tactical_session.publish_locked(
                 project, default_cli, default_offer["hash"], part=selected
             )
@@ -638,6 +693,98 @@ def test_fork_lesson_uses_rechecked_fact_and_legal_line(tmp_path, monkeypatch):
             )
             assert part_provider.created == 1 and len(part_provider.uploaded) == 1
             assert json.loads(part_intent.read_text())["complete"] is True
+
+            # A second simulated Study has its own identity, marker and chapter inventory.
+            class SecondStudyProvider(ForkProvider):
+                def request(self, method, url, **kwargs):
+                    response = super().request(
+                        method, str(url).replace("wxyz5678", "abcd1234"), **kwargs
+                    )
+                    return httpx.Response(
+                        response.status_code,
+                        content=response.content.replace(b"abcd1234", b"wxyz5678"),
+                        headers=response.headers,
+                        request=response.request,
+                    )
+
+            other_provider = SecondStudyProvider()
+            other_provider.owner = LEARNER
+            other_remote = Remote("fixture-token", LEARNER, other_provider)
+
+            def multipart_transport(_database, intent, course, *, action, check=None):
+                import signal
+
+                from chess_coach.pipeline_network_deadline import _expired
+
+                assert signal.getsignal(signal.SIGALRM) is _expired
+                before = signal.getitimer(signal.ITIMER_REAL)[0]
+                check()
+                after = signal.getitimer(signal.ITIMER_REAL)[0]
+                assert 0 < after <= before
+                remote = (
+                    part_remote if course["course_sha256"] == selected["sha256"] else other_remote
+                )
+                remote.guard = check
+                return action(remote, intent, course)
+
+            guarded_default.setattr(tactical_session, "_publish", multipart_transport)
+            assert (
+                client.post(
+                    submit, data=all_payload, base_url=base, headers=post_headers
+                ).status_code
+                == 303
+            )
+            study_worker.dispatch(db, LEARNER, project)
+            assert json.loads(request_slot.read_text())["state"] == "incomplete"
+            assert other_provider.created == 1 and not other_provider.uploaded
+            partial_page = client.get(
+                "/coaching/tactical-course?part=0", base_url=base, headers=headers
+            )
+            assert b"The full course is not verified complete" in partial_page.data
+            assert partial_page.data.count(b"Open verified private Study") == 1
+            study_worker.dispatch(db, LEARNER, project)
+            assert json.loads(request_slot.read_text())["state"] == "incomplete"
+            assert len(other_provider.uploaded) == 1
+            study_worker.dispatch(db, LEARNER, project)
+            assert json.loads(request_slot.read_text())["state"] == "complete"
+            assert other_provider.created == 1 and len(other_provider.uploaded) == 2
+            assert part_provider.created == 1 and len(part_provider.uploaded) == 1
+            complete_page = client.get(
+                "/coaching/tactical-course?part=0", base_url=base, headers=headers
+            )
+            assert b"Every part had a verified private Study receipt" in complete_page.data
+            assert complete_page.data.count(b"Open verified private Study") == 2
+            assert other_provider.name != part_provider.name
+            other_intent = (
+                project
+                / ".runtime"
+                / "planning"
+                / f"tactical-study-{layout['parts'][0]['sha256']}-intent.json"
+            )
+            saved_intent = other_intent.read_bytes()
+            conflict = json.loads(saved_intent)
+            conflict["study"] = json.loads(part_intent.read_text())["study"]
+            other_intent.write_text(json.dumps(conflict))
+            conflict_page = client.get("/coaching/tactical-course", base_url=base, headers=headers)
+            assert b"Every part had a verified private Study receipt" not in conflict_page.data
+            other_intent.write_bytes(saved_intent)
+            saved_request = request_slot.read_bytes()
+            stale_request = json.loads(saved_request)
+            stale_request["selection"]["manifest_sha256"] = "0" * 64
+            stale_request["state"] = "queued"
+            request_slot.write_text(json.dumps(stale_request))
+            study_worker.dispatch(db, LEARNER, project)
+            assert json.loads(request_slot.read_text())["state"] == "stale"
+            assert other_provider.created == 1 and len(other_provider.uploaded) == 2
+            request_slot.write_bytes(saved_request)
+            with guarded_default.context() as stale_offer:
+                stale_offer.setattr(
+                    "chess_coach.web_tactical_course.offered",
+                    lambda *_: (_ for _ in ()).throw(ValueError("stale")),
+                )
+                historical = client.get("/coaching/tactical-course", base_url=base, headers=headers)
+                assert b"parent source is not currently verified" in historical.data
+                assert historical.data.count(b"Open previously verified private Study") == 2
         assert learning_rows() == before_default_reads
 
     enqueue(db, project, LEARNER, "test", selected=["fork:execute"])

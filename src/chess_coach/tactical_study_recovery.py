@@ -5,8 +5,8 @@ from .tactical_course_recovery import history
 from .tactical_export_contract import contract, validate
 from .tactical_export_input import load
 from .tactical_study_intents import require_clear
+from .tactical_study_part_progress import request_complete
 from .tactical_study_preview import preview
-from .tactical_study_receipt import exact
 
 
 def _export(directory, name, version, corpus):
@@ -29,7 +29,7 @@ def study(directory, old, learner, corpus, *, require_retained):
     if not valid(old, previous, learner) or old["state"] != "complete" or old["corpus"] != corpus:
         raise ValueError("old Study request is not terminal")
     course = _export(directory, old["file"], old["version"], corpus)
-    if exact(directory, learner, old["version"], course) is None:
+    if not request_complete(directory, learner, old, course):
         raise ValueError("old Study receipt unavailable")
     intent = directory / f"tactical-study-{old['version']}-intent.json"
     require_clear(directory, intent)

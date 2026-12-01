@@ -31,8 +31,17 @@ def replaceable(directory, old, item, database, learner):
 
         study(directory, old, learner, item["corpus"], require_retained=True)
         return True
-    if (old["version"], old["file"]) == (item["version"], item["file"]):
+    if (old["version"], old["file"], old.get("selection")) == (
+        item["version"],
+        item["file"],
+        item.get("selection"),
+    ):
         return False
+    if old.get("selection") is not None:
+        from .tactical_study_recovery import study
+
+        study(directory, old, learner, item["corpus"], require_retained=False)
+        return True
     intent = directory / f"tactical-study-{old['version']}-intent.json"
     if intent.exists() and (read(intent) or {}).get("complete") is not True:
         raise ValueError("Earlier Study request remains incomplete")

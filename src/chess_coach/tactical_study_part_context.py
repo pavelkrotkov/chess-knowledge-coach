@@ -17,7 +17,7 @@ def qualified_parent(course, parent):
 
 def own_part(state, parent):
     from .tactical_study_part import select
-    from .tactical_study_part_receipt import matches
+    from .tactical_study_part_membership import matches
 
     current = _parent.get()
     delivery = state.get("tactical_delivery")

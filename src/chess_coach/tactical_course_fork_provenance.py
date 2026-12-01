@@ -18,9 +18,16 @@ from .tactical_course import (
 )
 from .tactical_course_budget import PreviewUnavailable
 from .tactical_course_deadline import PreviewDeadline
+from .tactical_study_part_context import qualified_parent
 
 PREFIX = "tactical-fork-proof"
 POLICY = "selected-course-fork-proof-v1"
+READ_VERSIONS = {
+    DEFAULT_PROTECTION_ROLES_VERSION,
+    MIXED_SELECTED_VERSION,
+    SELECTED_BACKRANK_VERSION,
+    *MATE_ROLE_VERSIONS,
+}
 
 
 def _record(db, root, subject, chapter):
@@ -62,16 +69,12 @@ def current(root, database, subject, corpus, envelope, version, kind):
     if kind not in QUALIFIED_FORK_VERSIONS and kind != SELECTED_BACKRANK_VERSION:
         return
     try:
-        if kind in {
-            DEFAULT_PROTECTION_ROLES_VERSION,
-            MIXED_SELECTED_VERSION,
-            SELECTED_BACKRANK_VERSION,
-            *MATE_ROLE_VERSIONS,
-        }:
+        if kind in READ_VERSIONS:
             from .tactical_course_fork_read import current as fork_current
 
             try:
-                return fork_current(root, database, subject, corpus, envelope, version)
+                with qualified_parent(envelope["export"], version):
+                    return fork_current(root, database, subject, corpus, envelope, version)
             except PreviewUnavailable:
                 raise ValueError("fork course currentness unavailable") from None
         from .tactical_study_current import revalidate

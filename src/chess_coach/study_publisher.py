@@ -21,7 +21,7 @@ def publish(remote, path, course, *, check=lambda: None, strict=False):
 
     bind(state, remote.learner, multipart=course.get("multipart"))
     if "multipart" in course:
-        from .tactical_study_part_receipt import matches
+        from .tactical_study_part_membership import matches
 
         if not matches(state, course):
             raise StudyError("tactical exposure part identity differs")

@@ -8,7 +8,7 @@ from .study_session import locked
 from .tactical_export_groups import course_groups
 from .tactical_export_input import load
 from .tactical_study_current import revalidate
-from .tactical_study_part_receipt import matches
+from .tactical_study_part_receipt import exact
 from .tactical_study_path import planning as private_planning
 
 
@@ -30,16 +30,7 @@ def describe_locked(root, export_path, expected_hash):
 
 
 def result(url, directory, target, learner):
-    from .opening_queue_files import read
-    from .tactical_study_receipt import exact
-
-    path = directory / f"tactical-study-{target['course_sha256']}-intent.json"
-    state = read(path)
-    if not isinstance(state, dict) or not matches(state, target):
-        raise ValueError("part receipt unavailable")
-    if len(state["tactical_delivery"]["chapters"]) != len(target["course"]["chapters"]):
-        raise ValueError("part receipt unavailable")
-    link = exact(directory, learner, target["course_sha256"], target["course"])
+    link = exact(directory, learner, target)
     if not link or link["url"] != url:
         raise ValueError("part receipt unavailable")
     return {"url": url, "parent_complete": False}

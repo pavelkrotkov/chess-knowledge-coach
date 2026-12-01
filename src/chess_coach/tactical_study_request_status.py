@@ -2,6 +2,7 @@
 
 from .opening_queue_files import read
 from .opening_queue_location import location
+from .tactical_study_part_status import summary
 from .tactical_study_receipt import exact
 from .tactical_study_request import SLOT, configured
 from .tactical_study_slot import valid
@@ -14,19 +15,17 @@ def status(db, root, learner, corpus, offer, course):
         item = read(directory / SLOT)
         state = None
         if valid(item, database, learner):
-            if item["version"] == version:
+            if (item["version"], item["file"]) == (version, offer["file"]):
                 state = item["state"]
             elif item["state"] in {"queued", "incomplete", "stale"}:
-                earlier = read(directory / f"tactical-study-{item['version']}-intent.json")
-                if earlier is not None and (
-                    not isinstance(earlier, dict) or earlier.get("complete") is not True
-                ):
-                    state = "blocked"
+                state = "blocked"
         receipt = exact(directory, learner, version, course)
-        return {
+        result = {
             "state": state,
             "receipt": receipt,
             "configured": configured(root, db, learner, corpus, version),
         }
+        result.update(summary(directory, learner, course, version, item, state))
+        return result
     except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError):
         return {"state": "unavailable", "receipt": None, "configured": False}
