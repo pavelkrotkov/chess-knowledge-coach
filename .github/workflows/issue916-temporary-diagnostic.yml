@@ -11,7 +11,7 @@ permissions:
 jobs:
   diagnostic:
     if: github.event.pull_request.head.ref == 'diagnose/python312-segfault-916'
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
       UV_PYTHON: "3.12.16"
