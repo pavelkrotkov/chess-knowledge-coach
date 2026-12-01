@@ -37,8 +37,7 @@ def assemble(
             unavailable.append({**pair, "reason": result or "owned source unavailable"})
             continue
         choice, own_chapter, bindings = result
-        patterns.append(_pattern(group, choice, bindings))
-        item, reason, chapters_for_pattern = _chapters(
+        item, reason, chapters_for_pattern, group, choice, bindings = _chapters(
             db,
             subject,
             corpus,
@@ -52,7 +51,10 @@ def assemble(
             protection=protection_group,
             mate=mate,
             backrank=backrank,
+            group=group,
+            bindings=bindings,
         )
+        patterns.append(_pattern(group, choice, bindings))
         if item is None:
             unavailable.append({**pair, "reason": reason})
         chapters.extend(chapters_for_pattern)

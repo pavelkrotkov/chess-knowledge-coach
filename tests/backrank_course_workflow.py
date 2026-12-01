@@ -166,6 +166,31 @@ def corpus(db, *, include_fork=False, prefix_forks=False):
                 db.connection.execute(
                     "INSERT INTO puzzle_themes VALUES(?,?,?,?)", (corpus_id, key, "fork", 1400)
                 )
+                if index == 0:
+                    board.set_piece_at(chess.A8, chess.Piece(chess.QUEEN, chess.BLACK))
+                    board.remove_piece_at(chess.G3)
+                    board.set_piece_at(chess.G2, chess.Piece(chess.PAWN, chess.WHITE))
+                    board.remove_piece_at(chess.H7)
+                    board.set_piece_at(chess.H6, chess.Piece(chess.PAWN, chess.BLACK))
+                    db.connection.execute(
+                        """INSERT INTO puzzles(puzzle_id,corpus_id,fen,source,solution,rating,
+                        rating_deviation,themes_json,objective) VALUES(?,?,?,?,?,?,?,?,?)""",
+                        (
+                            "queen-nonzero",
+                            corpus_id,
+                            board.fen(),
+                            "https://example.invalid",
+                            "e7e8 b5c7 e8f8 c7a8",
+                            1400,
+                            80,
+                            '["fork"]',
+                            "unknown",
+                        ),
+                    )
+                    db.connection.execute(
+                        "INSERT INTO puzzle_themes VALUES(?,?,?,?)",
+                        (corpus_id, "queen-nonzero", "fork", 1400),
+                    )
     db.connection.execute("UPDATE puzzle_corpora SET state=? WHERE id=?", ("ready", corpus_id))
     db.connection.commit()
     board = chess.Board(CANDIDATE)
@@ -450,7 +475,7 @@ def recovery_workflow(root, old_path, old_db, old_offer, old_provider, monkeypat
             restored.close()
 
 
-def fork_sources(db, monkeypatch):
+def fork_sources(db, monkeypatch, *, distinct=False):
     import sys
 
     import chess.engine
@@ -461,11 +486,13 @@ def fork_sources(db, monkeypatch):
     config = PipelineConfig(
         learner=SUBJECT, engine_path=sys.executable, nodes=100, deep_enabled=False
     )
+    evidence = []
     with monkeypatch.context() as engine:
         engine.setattr(chess.engine.SimpleEngine, "popen_uci", lambda _: Engine())
         identity = engine_identity(config.engine_path)
         for day in (3, 4):
-            board = chess.Board("r3k3/7p/8/1N6/8/8/6P1/7K w - - 0 1")
+            placement = "q3k3" if distinct and day == 4 else "r3k3"
+            board = chess.Board(f"{placement}/7p/8/1N6/8/8/6P1/7K w - - 0 1")
             game = chess.pgn.Game.from_board(board)
             game.headers.update(
                 White=SUBJECT,
@@ -484,7 +511,10 @@ def fork_sources(db, monkeypatch):
                 run_analysis(db, game_id, game_input(db, game_id), config, identity)["status"]
                 == "complete"
             )
-            assert process_decision(db, position, SUBJECT)["outcome"] == "failure"
+            result = process_decision(db, position, SUBJECT)
+            assert result["outcome"] == "failure"
+            evidence.append(result["evidence_ids"][0])
+    return evidence
 
 
 def old_requests(db, root):
@@ -518,12 +548,16 @@ def old_requests(db, root):
     assert read(slot)["version"] == SELECTED_VERSION
     prepare(db, SUBJECT, root)
     assert read(slot)["state"] == "complete"
-    assert offered(root, db.path, SUBJECT, CORPUS)[1]["kind"] == "local-tactical-course-export-v12"
+    old_offer, old_course = offered(root, db.path, SUBJECT, CORPUS)
+    assert old_course["kind"] == "local-tactical-course-export-v12"
+    old_path = root / ".runtime/planning" / old_offer["file"]
+    old_bytes = old_path.read_bytes()
     enqueue(db, root, SUBJECT, CORPUS, selected=["back_rank:prevent"])
     assert read(slot)["version"] == BACKRANK_VERSION
     prepare(db, SUBJECT, root)
     assert read(slot)["state"] == "complete"
     assert offered(root, db.path, SUBJECT, CORPUS)[1]["kind"] == "local-tactical-course-export-v19"
+    return old_offer, old_path, old_bytes
 
 
 def mixed_workflow(tmp_path, monkeypatch, *, selected):
@@ -540,23 +574,56 @@ def mixed_workflow(tmp_path, monkeypatch, *, selected):
     root, path = project(tmp_path, "backrank-mixed" if selected else "backrank-default")
     db = Database(path, capture_root=root)
     db.initialize()
-    fork_sources(db, monkeypatch)
+    fork_evidence = fork_sources(db, monkeypatch, distinct=selected is not None)
     evidence = sources(db)
     candidate = corpus(db, include_fork=True, prefix_forks=selected is not None)
     monkeypatch.setenv("CHESS_DB", str(path))
     monkeypatch.setenv("CHESS_SUBJECT", SUBJECT)
     monkeypatch.setenv("CHESS_CORPUS", CORPUS)
     if selected is None:
-        old_requests(db, root)
+        old_offer, old_path, old_bytes = old_requests(db, root)
     enqueue(db, root, SUBJECT, CORPUS, selected=selected)
     directory, _ = location(db, root, SUBJECT)
     request = read(directory / PREPARE_SLOT)
     assert request["version"] == (MIXED_REQUEST_VERSION if selected else DEFAULT_REQUEST_VERSION)
     if selected:
         assert request["selection"] == ["fork:execute", "back_rank:prevent"]
-    prepare(db, SUBJECT, root)
+    if selected:
+        import chess_coach.tactical_course_fork_batch as batch
+
+        observed, attempts = [], []
+        rounds, chapter = batch._round_robin, batch.chapter
+
+        def watched_rounds(selections):
+            for choice, selected_items, raw in rounds(selections):
+                observed.append(choice["evidence_id"])
+                yield choice, selected_items, raw
+
+        def watched_chapter(*args, **kwargs):
+            attempts.append(1)
+            return chapter(*args, **kwargs)
+
+        with monkeypatch.context() as watched:
+            watched.setattr(batch, "_round_robin", watched_rounds)
+            watched.setattr(batch, "chapter", watched_chapter)
+            prepare(db, SUBJECT, root)
+        assert observed[:2] == [fork_evidence[1], fork_evidence[0]]
+        assert len(observed) <= 32 and 1 <= len(attempts) <= 8
+    else:
+        prepare(db, SUBJECT, root)
     assert read(directory / PREPARE_SLOT)["state"] == "complete"
     offer, course = offered(root, path, SUBJECT, CORPUS)
+    if selected is None:
+        assert old_path.read_bytes() == old_bytes
+        with revalidate(
+            path,
+            json.loads(old_bytes),
+            old_offer["hash"],
+            project_root=root,
+            subject=SUBJECT,
+            corpus=CORPUS,
+        ) as check:
+            check()
     assert course["kind"] == (
         "local-tactical-course-export-v21" if selected else "local-tactical-course-export-v20"
     )
@@ -575,6 +642,10 @@ def mixed_workflow(tmp_path, monkeypatch, *, selected):
 
         fork_group = course_groups(course)[kinds.index("fork")]
         choice = fork_group[1]["source"]
+        assert choice["evidence_id"] == fork_evidence[0]
+        assert fork_group[2]["source"]["binding"]["evidence_id"] == fork_evidence[0]
+        fork_pattern = course["patterns"][kinds.index("fork")]
+        assert fork_pattern["supporting_sources"][0]["evidence_id"] == fork_evidence[0]
         budget = Budget(db, slice_seconds=8.0)
         ranked = fork_selection(
             db,

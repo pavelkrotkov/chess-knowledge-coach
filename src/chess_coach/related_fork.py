@@ -34,3 +34,15 @@ def preview(db, subject, evidence_id, corpus_version, cursor=None):
     if chosen is not None:
         result["source_outcome"] = chosen[0]["outcome"]
     return result
+
+
+def selections(db, subject, corpus, choices, familiar):
+    result = []
+    for choice in choices:
+        selected = selection(db, subject, choice["evidence_id"], corpus, familiar_data=familiar)
+        if selected is None:
+            continue
+        if selected[0]["provenance"]["evidence_id"] != choice["evidence_id"]:
+            raise ValueError("related source differs from selected lesson")
+        result.append((choice, selected))
+    return result
