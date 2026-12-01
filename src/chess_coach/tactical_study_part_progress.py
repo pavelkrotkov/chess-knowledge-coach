@@ -11,8 +11,8 @@ def progress(directory, learner, items):
         {"number": item["number"], "receipt": exact(directory, learner, item["target"])}
         for item in items
     ]
-    urls = [row["receipt"]["url"] for row in rows if row["receipt"]]
-    if len(urls) != len(set(urls)):
+    studies = [row["receipt"]["url"].rsplit("/", 1)[0] for row in rows if row["receipt"]]
+    if len(studies) != len(set(studies)):
         raise ValueError("conflicting course part receipts")
     return rows
 

@@ -764,7 +764,21 @@ def test_fork_lesson_uses_rechecked_fact_and_legal_line(tmp_path, monkeypatch):
             saved_intent = other_intent.read_bytes()
             conflict = json.loads(saved_intent)
             conflict["study"] = json.loads(part_intent.read_text())["study"]
+            conflict["entry_chapter"] = "qqqq0001"
+            conflict["chapter_ids"][0] = conflict["entry_chapter"]
             other_intent.write_text(json.dumps(conflict))
+            from chess_coach.tactical_study_multipart import targets
+            from chess_coach.tactical_study_part_progress import progress
+            from chess_coach.tactical_study_part_receipt import exact as part_receipt
+
+            items = targets(
+                default_body,
+                default_offer["hash"],
+                {"mode": "all", "manifest_sha256": layout["manifest_sha256"]},
+            )
+            assert all(part_receipt(other_intent.parent, LEARNER, item["target"]) for item in items)
+            with pytest.raises(ValueError, match="conflicting course part receipts"):
+                progress(other_intent.parent, LEARNER, items)
             conflict_page = client.get("/coaching/tactical-course", base_url=base, headers=headers)
             assert b"Every part had a verified private Study receipt" not in conflict_page.data
             other_intent.write_bytes(saved_intent)
