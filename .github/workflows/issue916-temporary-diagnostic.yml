@@ -1,0 +1,134 @@
+name: Temporary Python crash diagnostic
+
+on:
+  pull_request:
+    types: [ready_for_review]
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostic:
+    if: github.event.pull_request.head.ref == 'diagnose/python312-segfault-916'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 35
+    env:
+      UV_PYTHON: "3.12.16"
+      UV_CACHE_DIR: ${{ github.workspace }}/.t/issue916/uv-cache
+      npm_config_cache: ${{ github.workspace }}/.t/issue916/npm-cache
+      TMPDIR: ${{ github.workspace }}/.t/issue916/tmp
+      DEBUGINFOD_URLS: ""
+    steps:
+      - name: Checkout the historical failed source
+        uses: actions/checkout@v7
+        with:
+          ref: 222dee74c9290cf238a5a5d1f72d0e71525026ad
+          persist-credentials: false
+      - name: Prepare project-local scratch
+        run: mkdir -p "$TMPDIR" "$UV_CACHE_DIR" "$npm_config_cache"
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12.16"
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Verify runner and source before testing
+        run: |
+          test "$(git rev-parse HEAD)" = 222dee74c9290cf238a5a5d1f72d0e71525026ad
+          echo "289574cf03fd9357b73419df8603eddc8a7a9c69310be04429fc37820db73db8  uv.lock" | sha256sum --check
+          printf 'Runner image: %s %s\n' "$ImageOS" "$ImageVersion"
+          command -v gdb
+          gdb --version
+      - name: Install original CI dependencies
+        run: uv sync --dev
+      - name: Install original JavaScript quality tools
+        run: npm ci --ignore-scripts
+      - name: Verify runtime and collect the original suite
+        run: |
+          echo "289574cf03fd9357b73419df8603eddc8a7a9c69310be04429fc37820db73db8  uv.lock" | sha256sum --check
+          uv run --no-sync python - <<'PYTHON'
+          import importlib.metadata
+          import os
+          import sys
+
+          expected = {"pytest": "9.2.0", "pytest-cov": "7.1.0", "coverage": "7.17.5", "chess": "1.11.2"}
+          assert sys.version_info[:3] == (3, 12, 16)
+          assert all(importlib.metadata.version(name) == version for name, version in expected.items())
+          with open(".venv/bin/pytest", encoding="utf-8") as script:
+              shebang = script.readline().strip()
+          assert shebang.startswith("#!") and os.path.samefile(shebang[2:], sys.executable)
+          print("Python:", sys.version)
+          print("Executable:", sys.executable)
+          print("Dependencies:", expected)
+          PYTHON
+          output=$(uv run pytest --collect-only -o addopts= -q)
+          count=$(printf '%s\n' "$output" | sed -nE 's/^([0-9]+) tests? collected.*/\1/p')
+          echo "Collected cases: $count"
+          test -n "$count" && test "$count" -le 200
+      - name: Run one unmodified control
+        id: control
+        timeout-minutes: 15
+        run: |
+          ulimit -c 0
+          uv run --no-sync python - <<'PYTHON'
+          import os
+          import subprocess
+
+          command = [".venv/bin/pytest", "-vv", "-o", "faulthandler_timeout=120", "--cov", "--cov-report=term-missing", "--cov-precision=2"]
+          result = subprocess.run(command, check=False)
+          print(f"CONTROL_PYTEST_RETURN_CODE={result.returncode}", flush=True)
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              output.write(f"sigsegv={'true' if result.returncode == -11 else 'false'}\n")
+          PYTHON
+          if test -f .coverage; then cp .coverage .t/issue916/control.coverage; fi
+          echo "289574cf03fd9357b73419df8603eddc8a7a9c69310be04429fc37820db73db8  uv.lock" | sha256sum --check
+          git diff --exit-code
+      - name: Observe one matching invocation under gdb
+        if: steps.control.outputs.sigsegv == 'true'
+        timeout-minutes: 15
+        run: |
+          ulimit -c 0
+          uv run --no-sync python - <<'PYTHON'
+          import subprocess
+          import sys
+
+          command = [
+              "gdb", "-nx", "-batch",
+              "-ex", "set confirm off",
+              "-ex", "python import gdb; gdb.events.exited.connect(lambda e: print('INFERIOR_EXIT_CODE=' + str(getattr(e, 'exit_code', 'SIGNAL_UNKNOWN'))))",
+              "-ex", "set pagination off",
+              "-ex", "set print elements 32",
+              "-ex", "set print repeats 10",
+              "-ex", "set disable-randomization off",
+              "-ex", "set debuginfod enabled off",
+              "-ex", "handle SIGALRM nostop noprint pass",
+              "-ex", "handle SIGPIPE nostop noprint pass",
+              "-ex", "handle SIGSEGV stop print pass",
+              "-ex", "run",
+              "-ex", "python import gdb; print('INFERIOR_STATE=' + ('STOPPED' if gdb.selected_inferior().pid else 'NOT_RUNNING'))",
+              "-ex", "thread apply all bt 20",
+              "-ex", "python print('INFERIOR_CLEANUP=' + ('GDB_KILL' if gdb.selected_inferior().pid else 'NONE')); gdb.execute('kill') if gdb.selected_inferior().pid else None",
+              "--args", sys.executable, ".venv/bin/pytest", "-vv", "-o", "faulthandler_timeout=120",
+              "--cov", "--cov-report=term-missing", "--cov-precision=2",
+          ]
+          result = subprocess.run(command, check=False)
+          print(f"DEBUGGER_RETURN_CODE={result.returncode}", flush=True)
+          PYTHON
+          echo "289574cf03fd9357b73419df8603eddc8a7a9c69310be04429fc37820db73db8  uv.lock" | sha256sum --check
+          git diff --exit-code
+      - name: Report the observation boundary
+        if: always()
+        env:
+          CONTROL_OUTCOME: ${{ steps.control.outcome }}
+          CONTROL_SIGSEGV: ${{ steps.control.outputs.sigsegv }}
+        run: |
+          printf 'control_step=%s control_sigsegv=%s\n' "$CONTROL_OUTCOME" "$CONTROL_SIGSEGV"
+          echo "A non-SIGSEGV control stops the diagnostic; a debugger stop and cleanup are not a natural inferior exit."
+          echo "Both runs use the current runner, not the original historical image."
