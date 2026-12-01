@@ -775,7 +775,12 @@ Exposure records retain the parent hash and original chapter index. Source quali
 is repeated at the existing write guards under the same 60-second deadline; a timeout
 or changed source stops delivery and may require reconciliation. A synthetic reduced-cap
 workflow exercises the mechanism, but does not establish large-course or real-account
-delivery. Automatic all-part and browser delivery remain separate work.
+delivery. The private course page can request one selected part or all parts;
+the existing worker advances one missing part per turn and retains verified links
+through interrupted or uncertain writes. Completion requires the exact ordered part
+receipts and a currently qualified parent. Where the existing offer check cannot
+fully qualify a parent, links remain historical and parent completion is unknown.
+Deployment and real-account multipart acceptance remain separate gates.
 
 The 60-second source freshness budget is checked before each provider request. The outer deadline bounds the operator action; if it interrupts
 a request, treat the outcome as ambiguous and retain the intent for reconciliation.

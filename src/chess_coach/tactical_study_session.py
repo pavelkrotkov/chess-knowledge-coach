@@ -7,7 +7,7 @@ from functools import partial
 
 from .course_paths import paths
 from .ops_tactical_study_parts import result as part_result
-from .pipeline_network_deadline import network_deadline
+from .pipeline_network_deadline import network_deadline, suspend
 from .study_publisher import publish
 from .study_remote import StudyError
 from .study_session import _publish, locked
@@ -31,8 +31,6 @@ def prepare_locked(root, export_path, expected_hash):
 
 
 def publish_locked(root, export_path, expected_hash, *, queued=False, part=None):
-    if queued and part is not None:
-        raise ValueError("part delivery is operator-only")
     private_planning(root, os.environ["CHESS_SUBJECT"])
     database, planning, _, _ = paths(root, export_path, export_path, output=False)
     with locked(database, planning, sync_wait=not queued):
@@ -45,7 +43,13 @@ def publish_locked(root, export_path, expected_hash, *, queued=False, part=None)
             project_root=root,
             every_check=part is not None,
         ) as source:
-            check = source.check if queued else source
+            check = (
+                partial(_checked, source.check)
+                if queued and part
+                else source.check
+                if queued
+                else source
+            )
             course = select(export["export"], expected_hash, part)
             destination = intent(planning, course["course_sha256"])
             timer = (
@@ -71,3 +75,8 @@ def publish_locked(root, export_path, expected_hash, *, queued=False, part=None)
                     if not queued:
                         raise
                     raise StudyError("Study publication incomplete") from None
+
+
+def _checked(check):
+    with suspend():
+        check()

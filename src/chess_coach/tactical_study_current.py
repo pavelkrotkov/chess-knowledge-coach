@@ -111,6 +111,11 @@ def revalidate(
             budget.check()
 
         check()
-        yield budget if with_budget else check if every_check else budget.check
+        if with_budget:
+            yield SimpleNamespace(
+                check=check if every_check else budget.check, expires=budget.expires
+            )
+        else:
+            yield check if every_check else budget.check
     finally:
         connection.close()

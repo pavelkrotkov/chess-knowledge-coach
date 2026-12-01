@@ -24,7 +24,8 @@ def _turn(directory, database, learner, original):
         if (
             tactical_valid(item, database, learner)
             and item["state"] in {"queued", "incomplete"}
-            and (item["version"], item["file"]) == (original["version"], original["file"])
+            and (item["version"], item["file"], item.get("selection"))
+            == (original["version"], original["file"], original.get("selection"))
         ):
             write(slot, {**item, "turn": "tactical"})
 

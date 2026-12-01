@@ -2,6 +2,7 @@
 
 import signal
 import threading
+import time
 from contextlib import contextmanager
 
 from .pipeline_network_response import BudgetExceeded
@@ -33,3 +34,21 @@ def network_deadline(seconds: float):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, previous)
+
+
+@contextmanager
+def suspend():
+    """Pause this worker's network alarm while a bounded source check owns it."""
+    if signal.getsignal(signal.SIGALRM) is not _expired:
+        raise WorkerContextError("network worker does not own the deadline")
+    remaining, interval = signal.setitimer(signal.ITIMER_REAL, 0)
+    if remaining <= 0 or interval:
+        raise WorkerContextError("network worker deadline unavailable")
+    expires = time.monotonic() + remaining
+    try:
+        yield
+    finally:
+        remaining = expires - time.monotonic()
+        if remaining <= 0:
+            raise BudgetExceeded("network deadline exceeded")
+        signal.setitimer(signal.ITIMER_REAL, remaining)

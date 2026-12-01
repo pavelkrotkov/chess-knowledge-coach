@@ -8,6 +8,7 @@ from flask import Blueprint, Response, abort, current_app, render_template, requ
 from .tactical_course_choice import BACKRANK_PAIR
 from .tactical_course_offer_read import offered
 from .tactical_course_selection import CURRENT_PAIRS
+from .tactical_study_history import history
 from .tactical_study_request_status import status
 from .web_db import database
 from .web_tactical_exposure import record as _record
@@ -46,6 +47,11 @@ def show():
             preparation=preparation(),
             preparation_details=preparation_details(),
             choices=(*CURRENT_PAIRS, BACKRANK_PAIR),
+            historical_parts=history(
+                SimpleNamespace(path=Path(current_app.config["DB_PATH"])),
+                current_app.config["PROJECT_ROOT"],
+                current_app.config["SUBJECT"],
+            ),
         ), 200
     db = SimpleNamespace(path=Path(current_app.config["DB_PATH"]))
     study = status(

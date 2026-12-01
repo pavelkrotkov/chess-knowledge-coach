@@ -18,7 +18,20 @@ def submit():
             current_app.config["SUBJECT"],
             current_app.config["CORPUS"],
             version,
+            selection=_selection(),
         )
     except (OSError, ValueError, TypeError, KeyError, IndexError, RuntimeError):
         abort(409, "This course request is unavailable. Reopen the prepared course.")
     return redirect(url_for("tactical_course_views.show", version=version), code=303)
+
+
+def _selection():
+    mode = request.form.get("mode")
+    if not mode:
+        return None
+    result = {"mode": mode, "manifest_sha256": request.form.get("manifest_sha256", "")}
+    if mode == "part":
+        result.update(
+            number=int(request.form.get("number", "")), sha256=request.form.get("sha256", "")
+        )
+    return result
