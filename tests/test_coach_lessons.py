@@ -630,10 +630,10 @@ def test_fork_lesson_uses_rechecked_fact_and_legal_line(tmp_path, monkeypatch):
                 altered = json.loads(json.dumps(pending))
                 altered["tactical_delivery"]["chapters"]["0"]["original_index"] = 0
                 assert not own_part(altered, default_offer["hash"])
-            result = tactical_session.publish_locked(
+            part_result = tactical_session.publish_locked(
                 project, default_cli, default_offer["hash"], part=selected
             )
-            assert result["parent_complete"] is False and result["url"].startswith(
+            assert part_result["parent_complete"] is False and part_result["url"].startswith(
                 "https://lichess.org/study/"
             )
             assert part_provider.created == 1 and len(part_provider.uploaded) == 1
