@@ -754,9 +754,30 @@ private receipt is complete. The initial empty chapter and previous Study remain
 untouched. Ambiguous writes remain pending and require a unique content match to
 resume; do not remove or bypass the intent. Definite authentication, permission or
 rate-limit denials can be retried after the underlying issue or cooldown is resolved.
-The command prints only a generic status; a verified course link appears separately
-in private coaching. The 60-second source freshness budget is checked before each
-provider request. The outer deadline bounds the operator action; if it interrupts
+The command prints only a generic status for a single Study; a verified course link
+appears separately in private coaching. For a multi-part parent, inspect the qualified
+layout and choose one exact part using the displayed hashes:
+
+```sh
+"$release" -I -B -m chess_coach.ops_tactical_study_publish --project-root "$PWD" \
+  --export "$PWD/.runtime/planning/<reviewed-export>.json" \
+  --export-sha256 "<export-sha256>" --list-parts
+
+timeout --signal=TERM 100s "$release" -I -B -m chess_coach.ops_tactical_study_publish \
+  --project-root "$PWD" --export "$PWD/.runtime/planning/<reviewed-export>.json" \
+  --export-sha256 "<export-sha256>" --part <number> <part-sha256> <manifest-sha256>
+```
+
+The selection is rederived from the entire qualified parent, and each part has its
+own private intent and verified link. Output marks the parent incomplete; publishing
+one part does not establish delivery of the others. Keep each intent for reconciliation.
+Exposure records retain the parent hash and original chapter index. Source qualification
+is repeated at the existing write guards under the same 60-second deadline; a timeout
+or changed source stops delivery and may require reconciliation. A synthetic reduced-cap
+workflow exercises the mechanism, but does not establish large-course or real-account
+delivery. Automatic all-part and browser delivery remain separate work.
+
+The 60-second source freshness budget is checked before each provider request. The outer deadline bounds the operator action; if it interrupts
 a request, treat the outcome as ambiguous and retain the intent for reconciliation.
 
 ## Private coaching Study

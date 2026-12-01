@@ -552,6 +552,92 @@ def test_fork_lesson_uses_rechecked_fact_and_legal_line(tmp_path, monkeypatch):
                 {**default_practice, "name": default_provider.uploaded[2]["name"]},
                 default_provider.export(),
             )
+
+            # A synthetic two-chapter cap exercises a part of the genuine three-role parent.
+            from chess_coach import course_parts
+            from chess_coach.ops_tactical_study_parts import describe_locked
+            from chess_coach.study_remote import StudyError
+            from chess_coach.tactical_study_part_context import own_part, qualified_parent
+
+            guarded_default.setattr(course_parts, "MAX_CHAPTERS", 2)
+            layout = describe_locked(project, default_cli, default_offer["hash"])
+            assert [part["indices"] for part in layout["parts"]] == [[0, 1], [2]]
+            selected = {
+                "number": 2,
+                "sha256": layout["parts"][1]["sha256"],
+                "manifest_sha256": layout["manifest_sha256"],
+            }
+
+            class ChangingPartProvider(ForkProvider):
+                change_on_inventory = True
+
+                def request(self, method, url, **kwargs):
+                    if self.change_on_inventory and str(url).endswith(f"/api/study/by/{LEARNER}"):
+                        self.change_on_inventory = False
+                        db.connection.execute("UPDATE games SET event=event WHERE id=1")
+                        db.connection.commit()
+                    return super().request(method, url, **kwargs)
+
+            part_provider = ChangingPartProvider()
+            part_provider.owner = LEARNER
+            part_remote = Remote("fixture-token", LEARNER, part_provider)
+            guarded_default.setattr("chess_coach.study_anonymous.request", part_provider.anonymous)
+
+            def part_transport(_database, intent, course, *, action, check=None):
+                part_remote.guard = check
+                return action(part_remote, intent, course)
+
+            guarded_default.setattr(tactical_session, "_publish", part_transport)
+            with pytest.raises(ValueError):
+                tactical_session.publish_locked(project, default_cli, default_offer["hash"])
+            with pytest.raises(ValueError):
+                tactical_session.publish_locked(
+                    project,
+                    default_cli,
+                    default_offer["hash"],
+                    part={**selected, "sha256": "0" * 64},
+                )
+            part_intent = (
+                project
+                / ".runtime"
+                / "planning"
+                / f"tactical-study-{selected['sha256']}-intent.json"
+            )
+            assert not part_intent.exists() and part_provider.created == 0
+            with pytest.raises(PreviewUnavailable, match="changed"):
+                tactical_session.publish_locked(
+                    project, default_cli, default_offer["hash"], part=selected
+                )
+            assert part_provider.created == 0
+            assert json.loads(part_intent.read_text())["create_pending"] is False
+            # Both provider writes succeed remotely but time out locally; retry reconciles.
+            with pytest.raises(StudyError, match="unknown"):
+                tactical_session.publish_locked(
+                    project, default_cli, default_offer["hash"], part=selected
+                )
+            assert json.loads(part_intent.read_text())["create_pending"] is True
+            with pytest.raises(StudyError, match="unknown"):
+                tactical_session.publish_locked(
+                    project, default_cli, default_offer["hash"], part=selected
+                )
+            pending = json.loads(part_intent.read_text())
+            assert pending["chapters"] == ["pending"] and len(part_provider.uploaded) == 1
+            delivery = pending["tactical_delivery"]
+            assert delivery["chapters"]["0"]["original_index"] == 2
+            assert delivery["chapters"]["0"]["parent_sha256"] == default_offer["hash"]
+            with qualified_parent(default_body, default_offer["hash"]):
+                assert own_part(pending, default_offer["hash"])
+                altered = json.loads(json.dumps(pending))
+                altered["tactical_delivery"]["chapters"]["0"]["original_index"] = 0
+                assert not own_part(altered, default_offer["hash"])
+            result = tactical_session.publish_locked(
+                project, default_cli, default_offer["hash"], part=selected
+            )
+            assert result["parent_complete"] is False and result["url"].startswith(
+                "https://lichess.org/study/"
+            )
+            assert part_provider.created == 1 and len(part_provider.uploaded) == 1
+            assert json.loads(part_intent.read_text())["complete"] is True
         assert learning_rows() == before_default_reads
 
     enqueue(db, project, LEARNER, "test", selected=["fork:execute"])

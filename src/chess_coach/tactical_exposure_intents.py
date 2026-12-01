@@ -11,6 +11,7 @@ from .tactical_exposure_intent_identity import kind
 from .tactical_exposure_intent_source import inspect_intent
 from .tactical_exposure_intent_state import tracked
 from .tactical_study_intents import MAX_INTENTS
+from .tactical_study_part_context import own_part
 
 
 def _root(db):
@@ -56,14 +57,14 @@ def check_intents(db, subject, key, cutoff, *, ignore_artifact=None):
 
 
 def _own_intent(path, artifact, owner, target, cutoff):
-    if artifact is None or path.name != f"tactical-study-{artifact}-intent.json":
+    if artifact is None:
         return False
     state = read(path)
     source, version = kind(path, state)
     delivery = state.get("tactical_delivery")
     return (
         source == "tactical"
-        and version == artifact
+        and (version == artifact or own_part(state, artifact))
         and isinstance(delivery, dict)
         and delivery.get("owner") == owner
         and tracked(state, owner, target, cutoff) is not None
