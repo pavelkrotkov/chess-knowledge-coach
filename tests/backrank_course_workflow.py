@@ -168,6 +168,10 @@ def corpus(db, *, include_fork=False, prefix_forks=False):
                 )
                 if index == 0:
                     board.set_piece_at(chess.A8, chess.Piece(chess.QUEEN, chess.BLACK))
+                    board.remove_piece_at(chess.G3)
+                    board.set_piece_at(chess.G2, chess.Piece(chess.PAWN, chess.WHITE))
+                    board.remove_piece_at(chess.H7)
+                    board.set_piece_at(chess.H6, chess.Piece(chess.PAWN, chess.BLACK))
                     db.connection.execute(
                         """INSERT INTO puzzles(puzzle_id,corpus_id,fen,source,solution,rating,
                         rating_deviation,themes_json,objective) VALUES(?,?,?,?,?,?,?,?,?)""",
