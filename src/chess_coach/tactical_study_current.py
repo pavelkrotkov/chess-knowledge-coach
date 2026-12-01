@@ -2,7 +2,7 @@
 
 import os
 import sqlite3
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from types import SimpleNamespace
 
 from .fact_fingerprint import canonical
@@ -29,12 +29,21 @@ from .tactical_course import (
 from .tactical_course_budget import Budget
 from .tactical_course_choice import SLICE_SECONDS as SELECTED_SECONDS
 from .tactical_export import build
+from .tactical_study_part_context import qualified_parent
 from .tactical_study_preview import preview
 
 
 @contextmanager
 def revalidate(
-    path, envelope, expected, *, with_budget=False, project_root=None, subject=None, corpus=None
+    path,
+    envelope,
+    expected,
+    *,
+    with_budget=False,
+    project_root=None,
+    subject=None,
+    corpus=None,
+    every_check=False,
 ):
     saved_preview = preview(envelope, expected)
     connection = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=1)
@@ -84,17 +93,24 @@ def revalidate(
             }
             else {}
         )
-        current = build(
-            db,
-            subject if subject is not None else os.environ["CHESS_SUBJECT"],
-            corpus if corpus is not None else os.environ["CHESS_CORPUS"],
-            saved_preview,
-            budget,
-            **options,
-        )
-        if canonical(current) != canonical(envelope):
-            raise ValueError("tactical export changed")
-        budget.check()
-        yield budget if with_budget else budget.check
+
+        def check():
+            budget.check()
+            parent = qualified_parent(envelope["export"], expected) if options else nullcontext()
+            with parent:
+                current = build(
+                    db,
+                    subject if subject is not None else os.environ["CHESS_SUBJECT"],
+                    corpus if corpus is not None else os.environ["CHESS_CORPUS"],
+                    saved_preview,
+                    budget,
+                    **options,
+                )
+            if canonical(current) != canonical(envelope):
+                raise ValueError("tactical export changed")
+            budget.check()
+
+        check()
+        yield budget if with_budget else check if every_check else budget.check
     finally:
         connection.close()

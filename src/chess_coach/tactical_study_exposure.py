@@ -10,13 +10,20 @@ from .tactical_study_exposure_prepare import begin
 VERSION = "tactical-study-exposure-v1"
 
 
-def bind(state, learner):
+def bind(state, learner, *, multipart=None):
     owner = learner_key(learner)
-    existing = state.get("tactical_delivery")
-    if existing is None:
-        state["tactical_delivery"] = {"version": VERSION, "owner": owner, "chapters": {}}
-    elif existing.get("version") != VERSION or existing.get("owner") != owner:
-        raise StudyError("tactical exposure owner unavailable")
+    delivery = state.get("tactical_delivery")
+    if delivery is None:
+        delivery = {"version": VERSION, "owner": owner, "chapters": {}}
+        if multipart is not None:
+            delivery["multipart"] = multipart
+        state["tactical_delivery"] = delivery
+    if (delivery.get("version"), delivery.get("owner"), delivery.get("multipart")) != (
+        VERSION,
+        owner,
+        multipart,
+    ):
+        raise StudyError("tactical exposure identity differs")
 
 
 def clear(state, index):

@@ -19,7 +19,12 @@ def publish(remote, path, course, *, check=lambda: None, strict=False):
     require_scopes(remote)
     from .tactical_study_exposure import bind
 
-    bind(state, remote.learner)
+    bind(state, remote.learner, multipart=course.get("multipart"))
+    if "multipart" in course:
+        from .tactical_study_part_receipt import matches
+
+        if not matches(state, course):
+            raise StudyError("tactical exposure part identity differs")
     if state["study"] is None:
 
         def before_create():

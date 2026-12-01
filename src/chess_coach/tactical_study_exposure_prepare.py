@@ -20,6 +20,11 @@ def begin(state, index, chapter):
         "pending_at": datetime.now(UTC).isoformat(),
         "verified_at": None,
     }
+    binding = delivery.get("multipart")
+    if binding is not None:
+        entry.update(
+            parent_sha256=binding["parent_sha256"], original_index=binding["indices"][index]
+        )
     delivery["chapters"][str(index)] = entry
     if len(json.dumps(state, sort_keys=True).encode("utf-8")) > MAX_BYTES:
         raise StudyError("tactical exposure intent exceeds limit")
