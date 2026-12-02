@@ -13,6 +13,7 @@ from .web_config import validate_config
 from .web_db import close_database
 from .web_lesson_history import lesson_history_views
 from .web_lessons import lesson_views
+from .web_log_privacy import install as install_log_privacy
 from .web_mate import mate_views
 from .web_opening_experiment import opening_experiments
 from .web_opening_profile import opening_profiles
@@ -59,6 +60,7 @@ def create_app(
 ) -> Flask:
     host = validate_config(subject, actor, corpus, login, origin)
     app = Flask(__name__)
+    install_log_privacy(app)
     app.config.update(
         SECRET_KEY=secrets.token_bytes(32),
         SESSION_COOKIE_NAME="__Host-chess_coach_session",

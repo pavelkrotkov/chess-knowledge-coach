@@ -74,9 +74,130 @@ def post(client, path, csrf, **values):
     )
 
 
-def test_private_access_and_csrf(setup, tmp_path, monkeypatch):
+def test_private_access_and_csrf(setup, tmp_path, monkeypatch, caplog):
+    import logging
+    import threading
+    from types import SimpleNamespace
+
+    from waitress.channel import ClientDisconnected, HTTPChannel
+    from waitress.task import ThreadedTaskDispatcher
+
     path, app, evidence_id = setup
+    server_logger = logging.getLogger("waitress")
+    before = {
+        logger.name: (logger.level, logger.propagate, tuple(logger.handlers), tuple(logger.filters))
+        for logger in (app.logger, server_logger)
+    }
+    create_app(
+        db_path=path,
+        subject="learner",
+        actor="fixture-reviewer",
+        corpus="fixture-v1",
+        login=LOGIN,
+        origin=ORIGIN,
+    )
+    assert before == {
+        logger.name: (logger.level, logger.propagate, tuple(logger.handlers), tuple(logger.filters))
+        for logger in (app.logger, server_logger)
+    }
+    private_path = "/_fixture_private/fixture-private-id"
+    private_message = "fixture-private-error-and-pgn"
+
+    class PrivateError(RuntimeError):
+        def __str__(self):
+            raise AssertionError("private exception was formatted")
+
+    def fail():
+        raise PrivateError(private_message)
+
+    app.add_url_rule(private_path, "privacy_fixture", fail)
+    caplog.set_level(logging.INFO, logger=app.logger.name)
+    caplog.set_level(logging.INFO, logger=server_logger.name)
     client = app.test_client()
+    with monkeypatch.context() as privacy:
+        privacy.setitem(app.config, "PROPAGATE_EXCEPTIONS", False)
+        assert client.get(private_path, base_url=ORIGIN).status_code == 403
+        assert not caplog.records
+        failure = client.get(private_path, base_url=ORIGIN, headers=HEADERS)
+        assert failure.status_code == 500 and failure.headers["Cache-Control"] == "no-store"
+        assert private_message.encode() not in failure.data
+        with monkeypatch.context() as finalization:
+
+            def fail_finalization(_response):
+                raise RuntimeError(private_message)
+
+            finalization.setattr(app, "process_response", fail_finalization)
+            assert client.get(private_path, base_url=ORIGIN, headers=HEADERS).status_code == 500
+
+    errors = [ClientDisconnected(private_message), RuntimeError(private_message)]
+    for error in errors:
+        request = SimpleNamespace(error=None, path=private_path, close=lambda: None)
+
+        class FailingTask:
+            def __init__(self, _channel, request, selected=error):
+                self.request = request
+                self.error = selected
+                self.wrote_header = True
+                self.close_on_finish = False
+
+            def service(self):
+                raise self.error
+
+        channel = SimpleNamespace(
+            requests=[request],
+            connected=True,
+            task_class=FailingTask,
+            error_task_class=FailingTask,
+            logger=server_logger,
+            requests_lock=threading.Lock(),
+            close_when_flushed=False,
+        )
+        HTTPChannel.service(cast(HTTPChannel, channel))
+        assert channel.close_when_flushed
+
+    dispatcher = ThreadedTaskDispatcher()
+    dispatcher.active_count = 1
+    dispatcher.threads.add(7)
+
+    class FailingDispatch:
+        def service(self):
+            dispatcher.stop_count = 1
+            raise RuntimeError(private_message)
+
+        def __repr__(self):
+            raise AssertionError("private task was formatted")
+
+    dispatcher.queue.append(FailingDispatch())
+    dispatcher.handler_thread(7)
+    cached = logging.LogRecord(
+        "waitress",
+        logging.ERROR,
+        __file__,
+        0,
+        "%s",
+        (private_message,),
+        (RuntimeError, RuntimeError(private_message), None),
+        "service",
+        private_message,
+    )
+    cached.exc_text = private_message
+    server_logger.handle(cached)
+    expected_levels = {
+        "web_request_failed": logging.ERROR,
+        "web_response_finalization_failed": logging.ERROR,
+        "web_client_disconnected": logging.INFO,
+        "web_serving_failed": logging.ERROR,
+        "web_dispatch_failed": logging.ERROR,
+    }
+    observed_levels = {(record.getMessage(), record.levelno) for record in caplog.records}
+    assert set(expected_levels.items()) <= observed_levels
+    for record in caplog.records:
+        assert (
+            private_path not in record.getMessage() and private_message not in record.getMessage()
+        )
+        assert not record.args and record.exc_info is None and record.exc_text is None
+        assert record.stack_info is None
+    caplog.clear()
     assert client.get("/", base_url=ORIGIN).status_code == 403
     assert (
         client.get("/", base_url=ORIGIN, headers={"Tailscale-User-Login": "other"}).status_code
