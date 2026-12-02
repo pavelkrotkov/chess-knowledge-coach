@@ -143,9 +143,11 @@ def test_private_access_and_csrf(setup, tmp_path, monkeypatch, caplog):
             def service(self):
                 raise self.error
 
+        triggered = []
         channel = SimpleNamespace(
             requests=[request],
             connected=True,
+            server=SimpleNamespace(pull_trigger=lambda callbacks=triggered: callbacks.append(True)),
             task_class=FailingTask,
             error_task_class=FailingTask,
             logger=server_logger,
@@ -153,7 +155,7 @@ def test_private_access_and_csrf(setup, tmp_path, monkeypatch, caplog):
             close_when_flushed=False,
         )
         HTTPChannel.service(cast(HTTPChannel, channel))
-        assert channel.close_when_flushed
+        assert channel.close_when_flushed and triggered == [True]
 
     dispatcher = ThreadedTaskDispatcher()
     dispatcher.active_count = 1
