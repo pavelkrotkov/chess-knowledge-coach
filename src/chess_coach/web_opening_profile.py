@@ -7,6 +7,7 @@ from .opening_explore_comparison import comparison
 from .opening_profile_source import deadline as profile_deadline
 from .opening_profile_source import profile
 from .opening_public_proof_read import lookup as prepared_proof
+from .opening_public_skewer_prevention_output import page as checked_page
 from .web_db import database
 
 opening_profiles = Blueprint("opening_profiles", __name__)
@@ -50,6 +51,7 @@ def _reference_options():
             "created_backrank",
             "anchored_backrank",
             "skewer",
+            "skewer_prevention",
             "double_mate",
             "discovery_mate",
             "discovery_material",
@@ -101,7 +103,7 @@ def show(game_id: int, position_id: int):
     )
     if db.connection.execute("PRAGMA data_version").fetchone()[0] != version:
         abort(409)
-    return render_template(
+    page = render_template(
         "opening_profile.html",
         decision=decision,
         played=played,
@@ -114,3 +116,4 @@ def show(game_id: int, position_id: int):
         fork_window=fork_window,
         proof_kind=proof_kind,
     )
+    return checked_page(page, proof_kind, deadline, db, version)

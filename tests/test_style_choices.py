@@ -2624,6 +2624,9 @@ def _skewer_index_workflow(tmp_path, monkeypatch):
                 prefix_path.chmod(0o400)
             assert prefix_path.read_bytes() == original_prefix
             assert set(planning.glob("opening-public-proof-*.json")) == artifacts
+        _skewer_prevention_workflow(
+            root, db_path, args, planning, prefix_path, patch, full, base, games[0][1]
+        )
         assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
         print("skewer_index_gate=passed")
 
@@ -8543,3 +8546,305 @@ def _prepared_style_projection_workflow(source_path, tmp_path, monkeypatch, caps
     with sqlite3.connect(path) as writer:
         writer.execute("CREATE TABLE fixture_schema_change(id INTEGER PRIMARY KEY)")
     assert projection.read(root, LEARNER) is None
+
+
+def _skewer_prevention_workflow(
+    root, db_path, args, planning, prefix_path, monkeypatch, full, base, known_moves
+):
+    """Exercise the qualified setup kernel and real public unavailable branches."""
+    import contextlib
+    import hashlib
+    import io
+    import time
+
+    import httpx
+    import pytest
+
+    import chess_coach.mastery as mastery
+    import chess_coach.objective_worker as objective_worker
+    import chess_coach.opening_public_proof_evaluate as proof_evaluate
+    import chess_coach.opening_public_skewer_prevention_kernel as kernel
+    import chess_coach.opening_public_skewer_prevention_scan as scan_module
+    import chess_coach.ops_opening_profile as profile_cli
+    from chess_coach.opening_public_skewer_prevention_budget import Budget, Incomplete
+    from chess_coach.skewer_prevention_types import Request
+
+    setup = "4q3/7p/8/4k3/8/1b6/p6K/R7 w - - 7 1"
+    board = chess.Board(setup)
+    board.push_uci("a1a2")
+    request = Request(
+        setup,
+        ("a1a2",),
+        board.fen(),
+        "a2",
+        "R",
+        "e5",
+        "e8",
+        "q",
+        "h7h6",
+        "a2e2",
+        "b3a2",
+    )
+    original_position = board.fen(), tuple(board.move_stack)
+    budget = Budget(time.monotonic() + 10)
+    certificate = kernel.qualify(request, budget)
+    assert (board.fen(), tuple(board.move_stack)) == original_position
+    assert certificate is not None and budget.calls == 2
+    assert certificate["request"]["setup_fen"] == setup
+    assert certificate["boundary"].startswith("Conditional on the declared setup")
+    assert certificate["replies"]
+
+    # This isolated fault injection carries the real setup certificate, not a public example.
+    def partial(*_args):
+        yield {"certificate": certificate}
+        raise Incomplete("later synthetic cutoff")
+
+    with monkeypatch.context() as interrupted:
+        interrupted.setattr(scan_module, "_position", partial)
+        result = scan_module.scan([(1, board, None)], {}, {}, (), (), time.monotonic() + 10)
+    assert result["example"]["certificate"] == certificate and result["incomplete"]
+    assert result["unfinished"] == 1
+
+    # A real selected original-history record expires before any candidate is touched.
+    import sqlite3
+
+    from chess_coach.opening_public_proof_coverage import _selected
+    from chess_coach.opening_public_skewer_prevention_game import inspect as inspect_prevention
+    from chess_coach.opening_public_skewer_prevention_policy import policy as prevention_policy
+
+    current = prevention_policy(base, full[1], "initial")
+    current = {**current, "index_sha256": full[1]}
+    until = time.monotonic() + 20
+    with sqlite3.connect(full[0][0].as_uri() + "?mode=ro&immutable=1", uri=True) as indexed:
+        rows, _ = _selected(indexed, current, base["source"]["played"], until)
+        row = next(
+            row
+            for row in rows
+            if json.loads(
+                indexed.execute(
+                    "SELECT moves FROM histories WHERE game_id=?", (row[0],)
+                ).fetchone()[0]
+            )
+            == known_moves
+        )
+        with monkeypatch.context() as untouched:
+
+            def expire_before_first(_budget):
+                raise Incomplete("synthetic untouched deadline")
+
+            untouched.setattr(Budget, "check", expire_before_first)
+            item = inspect_prevention(indexed, row, current, base["source"]["played"], until)
+    assert item["analyzed"] == item["unsupported"] == item["checked"] == 0
+    assert item["calls"] == item["probes"] == 0
+    assert item["unvisited"] > 0 and item["preparation_incomplete"] == 1
+
+    # The public request builder refuses this declared setup: it is not a standard-start game.
+    import chess_coach.opening_public_skewer_prevention_example as example_module
+
+    with pytest.raises(ValueError, match="standard-start history"):
+        example_module.request(
+            board,
+            chess.Move.from_uci("b3a2"),
+            board.piece_at(chess.A2),
+            chess.Move.from_uci("h7h6"),
+            chess.Move.from_uci("a2e2"),
+            chess.E8,
+            board.piece_at(chess.E8),
+        )
+    # Refuse an oversized complete certificate; never truncate its reply tree.
+    with monkeypatch.context() as small:
+        small.setattr(example_module, "MAX_BYTES", 3)
+        assert (
+            example_module.example(
+                {"source": "fixture", "record": 1},
+                {},
+                (),
+                (),
+                1,
+                board,
+                chess.Move.from_uci("b3a2"),
+                certificate,
+            )
+            is None
+        )
+    limited = Budget(time.monotonic() + 10)
+    limited.calls = 15
+    with pytest.raises(Incomplete):
+        kernel.qualify(request, limited)
+    assert limited.calls == 16
+    with pytest.raises(Incomplete):
+        kernel.qualify(request, Budget(time.monotonic() - 1))
+
+    extra = ["--proof-kind", "skewer_prevention", "--fork-window", "continuation"]
+    monkeypatch.setattr(sys, "argv", [*args, *extra])
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        profile_cli.main()
+    assert json.loads(output.getvalue())["public_preparation"] is None
+    monkeypatch.setattr(sys, "argv", [*args, "--prepare-public", *extra])
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        profile_cli.main()
+    prepared = json.loads(output.getvalue())
+    assert prepared["version"] == "public-opening-skewer-prevention-v1"
+    assert prepared["skewer_prevention_policy"]["window"] == "continuation"
+    assert prepared["skewer_prevention_policy"]["calls_per_game"] == 16
+    assert prepared["skewer_prevention_policy"]["geometry_probes_per_game"] == 512
+    for branch in prepared["branches"].values():
+        assert branch["selected"] > 0 and branch["ended_before_window"] > 0
+        assert branch["example"] is None and branch["preparation_incomplete"] > 0
+
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("proof, engine, or provider on private read")
+
+    with monkeypatch.context() as read:
+        read.setattr(proof_evaluate, "skewer_prevention_evaluate", forbidden)
+        read.setattr(kernel, "assess", forbidden)
+        read.setattr(kernel, "verify", forbidden)
+        read.setattr(chess.engine.SimpleEngine, "popen_uci", forbidden)
+        read.setattr(httpx.Client, "send", forbidden)
+        read.setattr(mastery, "update_mastery", forbidden)
+        read.setattr(objective_worker, "process", forbidden)
+        read.setattr(sys, "argv", [*args, *extra])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            profile_cli.main()
+        shown = json.loads(output.getvalue())["public_preparation"]
+        assert shown["skewer_prevention_status"] == "prepared"
+        assert shown["branches"] == prepared["branches"]
+        app = create_app(
+            db_path=db_path,
+            project_root=root,
+            subject="learner",
+            actor="fixture",
+            corpus="test",
+            login="fixture",
+            origin="https://coach.invalid",
+        )
+        client = app.test_client()
+        route = "/repertoire/games/1/openings/1/profile"
+        assert client.get(route, base_url="https://coach.invalid").status_code == 403
+        query = {
+            "reference": "recent",
+            "alternative": "g1f3",
+            "proof_kind": "skewer_prevention",
+            "fork_window": "continuation",
+        }
+        page = client.get(
+            route,
+            query_string=query,
+            base_url="https://coach.invalid",
+            headers={"Tailscale-User-Login": "fixture"},
+        )
+        assert page.status_code == 200 and b"Prepared named skewer prevention" in page.data
+        assert page.data.count(b"No worked example") == 2
+
+        # The original read deadline and source version still apply after encoding.
+        from types import SimpleNamespace
+
+        import chess_coach.opening_public_skewer_prevention_output as output_module
+
+        real_encode = output_module.encode
+        with read.context() as late:
+
+            def encode_late(*values):
+                result = real_encode(*values)
+                late.setattr(output_module, "time", SimpleNamespace(monotonic=lambda: float("inf")))
+                return result
+
+            late.setattr(output_module, "encode", encode_late)
+            output = io.StringIO()
+            with (
+                contextlib.redirect_stdout(output),
+                pytest.raises(SystemExit, match="Opening profile unavailable"),
+            ):
+                profile_cli.main()
+            assert output.getvalue() == ""
+        with read.context() as late:
+            late.setattr(output_module, "time", SimpleNamespace(monotonic=lambda: float("inf")))
+            late_page = client.get(
+                route,
+                query_string=query,
+                base_url="https://coach.invalid",
+                headers={"Tailscale-User-Login": "fixture"},
+            )
+            assert late_page.status_code == 503
+
+        # Isolate the intentional external-writer race from the original read-only fixture.
+        race_db = root / ".runtime" / "data" / "synthetic-output-race.sqlite"
+        original_connection = sqlite3.connect(db_path)
+        race_connection = sqlite3.connect(race_db)
+        try:
+            original_connection.backup(race_connection)
+        finally:
+            original_connection.close()
+            race_connection.close()
+
+        def encode_stale(*values):
+            result = real_encode(*values)
+            with sqlite3.connect(race_db) as writer:
+                writer.execute("UPDATE games SET result=? WHERE id=1", ("0-1",))
+            return result
+
+        with read.context() as changed:
+            changed.setenv("CHESS_DB", str(race_db))
+            changed.setattr(output_module, "encode", encode_stale)
+            output = io.StringIO()
+            with (
+                contextlib.redirect_stdout(output),
+                pytest.raises(SystemExit, match="Opening profile unavailable"),
+            ):
+                profile_cli.main()
+            assert output.getvalue() == ""
+
+        broadcast = client.get(
+            route,
+            query_string={**query, "reference": "broadcast"},
+            base_url="https://coach.invalid",
+            headers={"Tailscale-User-Login": "fixture"},
+        )
+        assert broadcast.status_code == 200
+        assert b"No current skewer-prevention preparation" in broadcast.data
+        with read.context() as bounded:
+            import chess_coach.opening_public_skewer_prevention_output as output_module
+
+            bounded.setattr(output_module, "MAX_BYTES", 1)
+            with pytest.raises(SystemExit, match="Opening profile unavailable"):
+                profile_cli.main()
+            assert (
+                client.get(
+                    route,
+                    query_string=query,
+                    base_url="https://coach.invalid",
+                    headers={"Tailscale-User-Login": "fixture"},
+                ).status_code
+                == 413
+            )
+        original = prefix_path.read_bytes()
+        before_slots = {
+            path: hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in planning.glob("opening-public-proof-*.json")
+        }
+        prefix_path.chmod(0o600)
+        try:
+            with prefix_path.open("r+b") as stream:
+                stream.write(bytes([original[0] ^ 1]))
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                profile_cli.main()
+            assert json.loads(output.getvalue())["public_preparation"] is None
+            stale = client.get(
+                route,
+                query_string=query,
+                base_url="https://coach.invalid",
+                headers={"Tailscale-User-Login": "fixture"},
+            )
+            assert b"No current skewer-prevention preparation" in stale.data
+        finally:
+            with prefix_path.open("r+b") as stream:
+                stream.write(original[:1])
+            prefix_path.chmod(0o400)
+        assert before_slots == {
+            path: hashlib.sha256(path.read_bytes()).hexdigest()
+            for path in planning.glob("opening-public-proof-*.json")
+        }

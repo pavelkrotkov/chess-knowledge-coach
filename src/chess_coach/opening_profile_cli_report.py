@@ -4,6 +4,7 @@ import time
 
 from .opening_decision import inspect
 from .opening_profile_cli_db import private_database
+from .opening_profile_cli_result import assemble
 from .opening_profile_source import profile
 
 
@@ -17,6 +18,7 @@ def report(
     *,
     fork_window="initial",
     proof_kind="fork",
+    render=None,
 ):
     with private_database(root, subject) as db:
         connection = db.connection
@@ -48,16 +50,8 @@ def report(
             )
         if connection.execute("PRAGMA data_version").fetchone()[0] != version:
             raise ValueError("opening decision changed")
-        result = {
-            "reference": reference,
-            "decision_ply": decision["ply"],
-            "color": decision["color"],
-            "played": played,
-            "alternative": other,
-        }
-        if reference == "recent":
-            result["public_preparation"] = prepared
-        return result
+        result = assemble(reference, decision, played, other, prepared)
+        return render(result, deadline, connection, version) if render is not None else result
 
 
 def preparation(root, subject, game_id, position_id, alternative):

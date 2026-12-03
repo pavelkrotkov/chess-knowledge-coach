@@ -1,0 +1,15 @@
+<h3>Prepared named skewer prevention</h3>
+<p>These bounded public examples show capture of a named attacker against a skewer certified after a distinct quiet alternative. The alternative is a conditional witness, not a claim that the threat already existed. Other defenses, later play, overall safety and compensation remain unknown.</p>
+{% if prepared and prepared.skewer_prevention_policy is defined %}
+<p>The {{ prepared.skewer_prevention_policy.window }} window covers up to {{ prepared.skewer_prevention_policy.positions }} plies and {{ prepared.skewer_prevention_policy.games_per_branch }} games per branch. The source prefix does not cover the complete archive.</p>
+{% for label, branch in (("Played", prepared.branches.played), ("Alternative", prepared.branches.alternative)) %}
+<section><h4>{{ label }} branch</h4>
+{% if branch.eligible is none %}<p>Matching context or preparation is unavailable; counts are unknown.</p>{% else %}
+<p>Eligible {{ branch.eligible }}, selected {{ branch.selected }}, games checked {{ branch.analyzed }}, supported {{ branch.supported }}, without a supported example {{ branch.unsupported }}, censored {{ branch.censored }}, ended before the window {{ branch.ended_before_window }}, incomplete {{ branch.preparation_incomplete }}, unresolved candidates {{ branch.unresolved }}. These counts can overlap; unvisited and unresolved choices remain unknown. Complete certificates larger than the per-example limit are withheld and counted incomplete.</p>
+{% if branch.example %}{% set proof = branch.example.certificate %}
+<p><a href="{{ branch.example.source }}">Public source example</a>, record {{ branch.example.record }}, ply {{ branch.example.ply }}. The recorded move was {{ branch.example.recorded_san }}; the supported capture is {{ proof.defense_san }}. If instead {{ proof.anchor_san }}, the named attacker could play {{ proof.threat_san }}; the certified consequence covers {{ proof.replies|length }} legal replies.</p>
+<p>The capture and the quiet alternative are different moves from the same original position. This is a narrow conditional material consequence, not a claim that the capture was best or played.</p>
+{% else %}<p>No worked example is available in these bounded checks. Unsearched and unsupported positions remain unknown.</p>{% endif %}
+{% endif %}</section>{% endfor %}
+<p>Each selected game has at most {{ prepared.skewer_prevention_policy.calls_per_game }} kernel evaluations and {{ prepared.skewer_prevention_policy.geometry_probes_per_game }} candidate probes. Source: <a href="{{ prepared.reference.source_archive }}">public rated-game archive</a>, <a href="{{ prepared.reference.license_url }}">{{ prepared.reference.license }}</a>.</p>
+{% else %}<p>No current skewer-prevention preparation is available for this pair and window. Coverage is unknown; preparation is an offline action.</p>{% endif %}

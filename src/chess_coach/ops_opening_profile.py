@@ -1,11 +1,11 @@
 """Report a private opening profile without initializing the database."""
 
-import json
 import os
 
 from .opening_profile_cli_args import parse as parse_arguments
 from .opening_profile_cli_report import preparation, prepare_public, report
 from .opening_public_proof_window import validate_window
+from .opening_public_skewer_prevention_cli_output import output, read
 
 
 def main():
@@ -19,6 +19,7 @@ def main():
             args.position_id,
             args.alternative,
         )
+        rendered = False
         if args.prepare_public:
             if args.reference != "recent":
                 raise ValueError("recent reference required")
@@ -39,6 +40,7 @@ def main():
                         "short_mate",
                         "back_rank",
                         "skewer",
+                        "skewer_prevention",
                         "double_mate",
                         "discovery_mate",
                         "discovery_material",
@@ -61,12 +63,11 @@ def main():
         elif args.preparation:
             value = preparation(*arguments)
         else:
-            value = report(
-                *arguments, args.reference, fork_window=args.fork_window, proof_kind=args.proof_kind
-            )
+            value, rendered = read(report, arguments, args)
+        encoded = output(value, args.proof_kind, rendered)
     except Exception:
         raise SystemExit("Opening profile unavailable.") from None
-    print(json.dumps(value, indent=2))
+    print(encoded)
 
 
 if __name__ == "__main__":

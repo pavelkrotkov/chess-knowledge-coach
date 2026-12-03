@@ -36,6 +36,7 @@ def parse():
             "created_backrank",
             "anchored_backrank",
             "skewer",
+            "skewer_prevention",
             "double_mate",
             "discovery_mate",
             "discovery_material",

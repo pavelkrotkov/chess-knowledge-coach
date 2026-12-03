@@ -53,6 +53,7 @@ def prepare(
     forcing_response=False,
     discovery_mate=False,
     pin_prevention=False,
+    skewer_prevention=False,
 ):
     kind = normalize(
         forks,
@@ -62,7 +63,7 @@ def prepare(
         defense_pv,
         mate,
         "initial"
-        if mate_defense or forcing_response or discovery_mate or pin_prevention
+        if mate_defense or forcing_response or discovery_mate or pin_prevention or skewer_prevention
         else fork_window,
         short_mate=short_mate,
         back_rank=back_rank,
@@ -85,6 +86,7 @@ def prepare(
         forcing=forcing_response,
         discovery=discovery_mate,
         pin=pin_prevention,
+        skewer=skewer_prevention,
     )
     pv_mode = kind in {"capture_pv", "defense_pv"}
     start = time.monotonic()
