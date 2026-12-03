@@ -9,11 +9,12 @@ from .recovery_capacity import PROJECT_LIMIT, RESERVE, allocated
 
 
 class Guard:
-    def __init__(self, root, temporary, report, deadline):
+    def __init__(self, root, temporary, report, deadline, *, project_limit=None):
         self.root = root
         self.temporary = temporary
         self.report = report
         self.deadline = deadline
+        self.project_limit = project_limit
         self.next_check = time.monotonic() + 30
 
     def progress(self, status, remaining, total):
@@ -47,6 +48,7 @@ class Guard:
     def final(self):
         self.deadline.check()
         self.check_files()
-        if allocated(self.root, self.deadline) + RESERVE > PROJECT_LIMIT:
+        limit = PROJECT_LIMIT if self.project_limit is None else self.project_limit
+        if allocated(self.root, self.deadline) + RESERVE > limit:
             raise ValueError("project storage reserve unavailable")
         self.deadline.check()
