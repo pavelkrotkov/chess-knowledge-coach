@@ -5,15 +5,6 @@ import chess
 from chess_coach.material_exchange import exchange
 
 
-def test_legal_capture_gain_and_defended_exchange():
-    loose = chess.Board("4k3/8/8/8/3q4/8/8/3RK3 w - - 0 1")
-    assert loose.is_valid()
-    assert exchange(loose, chess.Move.from_uci("d1d4")) == 9
-    defended = chess.Board("4k3/8/8/2p5/3q4/8/8/3RK3 w - - 0 1")
-    assert defended.is_valid()
-    assert exchange(defended, chess.Move.from_uci("d1d4")) == 4
-
-
 def line(moves):
     return {
         "status": "limited",
@@ -29,6 +20,8 @@ def test_recorded_capture_and_missed_capture_are_bounded_observations(monkeypatc
     from chess_coach.material_observation import material_observation
 
     board = chess.Board("4k3/8/8/8/3q4/8/8/3RK3 w - - 0 1")
+    assert board.is_valid()
+    assert exchange(board, chess.Move.from_uci("d1d4")) == 9
     best = {**line(["d1d4", "e8f8"]), "score_value": 500}
     played = line(["e1f1", "e8f8"])
     missed = material_observation(board, "e1f1", best, played)
@@ -75,6 +68,8 @@ def test_recorded_capture_and_missed_capture_are_bounded_observations(monkeypatc
     assert classify(board, "e1f1", 1, lambda: 0) == ("other", None)
     assert classify(chess.Board(), "e2e4", 1, lambda: 0) == ("no_opportunity", None)
     defended = chess.Board("4k3/8/8/2p5/3q4/8/8/3RK3 w - - 0 1")
+    assert defended.is_valid()
+    assert exchange(defended, chess.Move.from_uci("d1d4")) == 4
     assert classify(defended, "e1f1", 1, lambda: 0) == ("no_opportunity", None)
     checking = chess.Board("3k4/8/8/8/3q4/8/8/3RK3 w - - 0 1")
     from chess_coach.material_check_proof import checking_capture
@@ -156,3 +151,164 @@ def test_material_protection_and_exposed_loss_are_observed():
     missed = material_observation(board, "a2a3", best, played)
     assert missed["kind"] == "material_protection" and missed["outcome"] == "failure"
     assert missed["played"]["san"][1] == "Bxd4"
+
+
+def test_pawn_exchange_evidence_is_checked_and_history_is_preserved(monkeypatch):
+    from dataclasses import FrozenInstanceError, replace
+
+    import chess_coach.pawn_exchange_contract as contract
+    import pytest
+    from chess_coach.pawn_exchange_contract import assess, verify
+    from chess_coach.pawn_exchange_types import Request
+
+    board = chess.Board()
+    history = (
+        "d4",
+        "d5",
+        "c4",
+        "dxc4",
+        "e4",
+        "f5",
+        "exf5",
+        "Nf6",
+        "Nf3",
+        "Nh5",
+        "Ne5",
+        "Nf4",
+        "h3",
+        "Ng6",
+    )
+    for san in history:
+        move = board.parse_san(san)
+        assert move in board.legal_moves
+        board.push(move)
+    original = (
+        board.fen(en_passant="fen", promoted=True),
+        board.root().fen(en_passant="fen", promoted=True),
+        tuple(board.move_stack),
+        board.chess960,
+    )
+    request = Request(board, "d4", "e5", "a2a3", "d4d5", "g6e5")
+    budget = [0]
+    result = assess(request, deadline=10.0, budget=budget, clock=lambda: 0.0)
+    assert result.status == "supported" and result.reason is None
+    evidence = result.evidence
+    assert evidence is not None
+    assert evidence.pawn_kind == "isolated"
+    assert (evidence.capture, evidence.pawn_recapture) == ("g6e5", "d4e5")
+    assert (evidence.opponent_supported_gain, evidence.opponent_unsupported_gain) == (0, 3)
+    assert evidence.owner_difference == 3
+    assert (evidence.nodes_used, evidence.node_limit, evidence.ply_limit, budget[0]) == (
+        3,
+        64,
+        6,
+        3,
+    )
+    fresh_budget = [7]
+    assert verify(request, result, deadline=20.0, budget=fresh_budget, clock=lambda: 0.0)
+    assert fresh_budget == [10]
+    changed = replace(result, evidence=replace(evidence, capture="g6f4"))
+    assert not verify(request, changed, deadline=10.0, budget=[0], clock=lambda: 0.0)
+    changed_request = replace(request, capture_uci="g6f4")
+    assert assess(changed_request, deadline=10.0, budget=[0], clock=lambda: 0.0).status == "unknown"
+    assert not verify(changed_request, result, deadline=10.0, budget=[0], clock=lambda: 0.0)
+    wrong_pawn = replace(request, pawn_square="d5")
+    assert assess(wrong_pawn, deadline=10.0, budget=[0], clock=lambda: 0.0).status == "unknown"
+    assert not verify(wrong_pawn, result, deadline=10.0, budget=[0], clock=lambda: 0.0)
+
+    missing_stack = replace(request, board=board.copy(stack=False))
+    missing = assess(missing_stack, deadline=10.0, budget=[0], clock=lambda: 0.0)
+    assert (missing.status, missing.reason, missing.evidence) == ("unknown", "history", None)
+    altered_clock = board.copy(stack=True)
+    altered_clock.halfmove_clock += 1
+    mismatched = assess(
+        replace(request, board=altered_clock), deadline=10.0, budget=[0], clock=lambda: 0.0
+    )
+    assert (mismatched.status, mismatched.reason, mismatched.evidence) == (
+        "unknown",
+        "history",
+        None,
+    )
+
+    guarded = board.copy(stack=True)
+    for san in ("a4", "a6", "a5", "b5"):
+        move = guarded.parse_san(san)
+        assert move in guarded.legal_moves
+        guarded.push(move)
+    assert guarded.is_valid()
+    assert guarded.ep_square == chess.B6
+    assert chess.Move.from_uci("a5b6") in guarded.legal_moves
+    target = chess.E5
+    capture = chess.Move.from_uci("g6e5")
+    for root_uci, expected_replies in (("h3h4", ["d4e5"]), ("d4d5", [])):
+        branch = guarded.copy(stack=True)
+        root_move = chess.Move.from_uci(root_uci)
+        assert root_move in branch.legal_moves and not branch.is_capture(root_move)
+        assert not branch.gives_check(root_move) and root_move.promotion is None
+        branch.push(root_move)
+        assert branch.ep_square is None
+        attacks = [
+            move.uci()
+            for move in branch.legal_moves
+            if move.to_square == target and branch.is_capture(move)
+        ]
+        assert attacks == ["g6e5"] and capture in branch.legal_moves
+        branch.push(capture)
+        replies = [
+            move.uci()
+            for move in branch.legal_moves
+            if move.to_square == target and branch.is_capture(move)
+        ]
+        assert replies == expected_replies
+        if replies:
+            branch.push(chess.Move.from_uci(replies[0]))
+            assert not [
+                move
+                for move in branch.legal_moves
+                if move.to_square == target and branch.is_capture(move)
+            ]
+    ep_request = replace(request, board=guarded, supported_root="h3h4", unsupported_root="d4d5")
+    ep_result = assess(ep_request, deadline=10.0, budget=[0], clock=lambda: 0.0)
+    assert (ep_result.status, ep_result.reason, ep_result.evidence) == ("unknown", "position", None)
+
+    expired = assess(request, deadline=10.0, budget=[0], clock=lambda: 10.0)
+    assert (expired.status, expired.reason, expired.evidence) == ("unknown", "deadline", None)
+    exhausted_budget = [64]
+    exhausted = assess(request, deadline=10.0, budget=exhausted_budget, clock=lambda: 0.0)
+    assert (exhausted.status, exhausted.reason, exhausted.evidence) == (
+        "unknown",
+        "exchange_incomplete",
+        None,
+    )
+    assert exhausted_budget == [65]
+    time_now = [0.0]
+    real_proof = contract._proof
+
+    def late_proof(*args):
+        value = real_proof(*args)
+        time_now[0] = 10.0
+        return value
+
+    with monkeypatch.context() as patch:
+        patch.setattr(contract, "_proof", late_proof)
+        late = assess(request, deadline=10.0, budget=[0], clock=lambda: time_now[0])
+    assert (late.status, late.reason, late.evidence) == ("unknown", "deadline", None)
+    time_now[0] = 0.0
+    real_assess = contract.assess
+
+    def late_assess(*args, **kwargs):
+        value = real_assess(*args, **kwargs)
+        time_now[0] = 10.0
+        return value
+
+    with monkeypatch.context() as patch:
+        patch.setattr(contract, "assess", late_assess)
+        assert not verify(request, result, deadline=10.0, budget=[0], clock=lambda: time_now[0])
+    with pytest.raises(FrozenInstanceError):
+        evidence.__setattr__("capture", "g6f4")
+    assert original == (
+        board.fen(en_passant="fen", promoted=True),
+        board.root().fen(en_passant="fen", promoted=True),
+        tuple(board.move_stack),
+        board.chess960,
+    )
