@@ -360,7 +360,7 @@ def test_wal_online_backup_and_restore_preserve_all_history(tmp_path, monkeypatc
             == scoped_restore
         )
         too_small = tmp_path / "too-small.sqlite"
-        with pytest.raises(sqlite3.Error):
+        with pytest.raises(sqlite3.Error) as failure:
             _copy(
                 source,
                 too_small,
@@ -368,6 +368,7 @@ def test_wal_online_backup_and_restore_preserve_all_history(tmp_path, monkeypatc
                 project_limit=scoped_limit,
                 max_page_count=1,
             )
+        assert failure.value.sqlite_errorcode & 255 == sqlite3.SQLITE_FULL
         assert not too_small.exists() and not list(tmp_path.glob(".chess-recovery-*"))
     assert scoped_backup.stat().st_ino != scoped_restore.stat().st_ino
     assert scoped_backup.stat().st_ino != source.stat().st_ino

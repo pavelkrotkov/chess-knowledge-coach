@@ -20,7 +20,7 @@ class Guard:
     def progress(self, status, remaining, total):
         self.deadline.backup_progress(status, remaining, total)
         if (
-            status not in {sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED}
+            status in {sqlite3.SQLITE_OK, sqlite3.SQLITE_DONE}
             and total != self.report["page_count"]
         ):
             raise ValueError("pinned database size changed")
