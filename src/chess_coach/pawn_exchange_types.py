@@ -1,7 +1,7 @@
 """Typed result for a conditional pawn-supported exchange."""
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, NoReturn
 
 import chess
 
@@ -66,5 +66,5 @@ class _Unknown(Exception):
     pass
 
 
-def _stop(reason: str) -> None:
+def _stop(reason: str) -> NoReturn:
     raise _Unknown(reason)

@@ -156,8 +156,9 @@ def test_material_protection_and_exposed_loss_are_observed():
 def test_pawn_exchange_evidence_is_checked_and_history_is_preserved(monkeypatch):
     from dataclasses import FrozenInstanceError, replace
 
-    import chess_coach.pawn_exchange_contract as contract
     import pytest
+
+    import chess_coach.pawn_exchange_contract as contract
     from chess_coach.pawn_exchange_contract import assess, verify
     from chess_coach.pawn_exchange_types import Request
 
