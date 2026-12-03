@@ -3480,7 +3480,7 @@ def _immediate_mate_index_workflow(tmp_path, monkeypatch):
             )["public_preparation"]
             assert mate_shown["mate_status"] == "prepared"
             assert mate_shown["branches"]["played"]["supported"] == 1
-            assert mate_shown["branches"]["alternative"]["supported"] == 1
+            assert mate_shown["branches"]["alternative"]["supported"] == 2
             mate_read.setattr(
                 sys,
                 "argv",
