@@ -5,7 +5,6 @@ import time
 FIELD_BYTES = 1_048_576
 TOTAL_BYTES = 16_777_216
 MAX_ROWS = 50_000
-READER_SECONDS = 12
 
 
 class Unavailable(ValueError):
