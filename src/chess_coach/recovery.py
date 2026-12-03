@@ -4,7 +4,7 @@ import os
 import tempfile
 from pathlib import Path
 
-from .recovery_capacity import plan
+from .recovery_capacity import plan, scoped_limits
 from .recovery_capacity_guard import Guard
 from .recovery_copy import copy_database, pinned
 from .recovery_deadline import Deadline
@@ -27,33 +27,43 @@ def restore_database(
     return _copy(source, destination, project_root, standalone=True, check_only=check_only)
 
 
-def _copy(source, destination, project_root, *, standalone=False, check_only=False):
+def _copy(
+    source,
+    destination,
+    project_root,
+    *,
+    standalone=False,
+    check_only=False,
+    project_limit=None,
+    max_page_count=None,
+):
+    scoped_limits(project_limit, max_page_count)
     source_path, target = recovery_paths(source, destination, project_root)
     if standalone:
         require_standalone(source_path)
     root = Path(project_root).resolve(strict=True)
     deadline = Deadline()
     # This first check uses file metadata only and creates no SQLite sidecars.
-    estimate = physical(source_path, root, target, deadline)
+    estimate = physical(source_path, root, target, deadline, project_limit=project_limit)
     if check_only:
         return estimate
     if estimate["status"] != "fits":
         raise ValueError("recovery capacity unavailable; no destination was created")
     # Actual copies also require an exact check against the pinned source.
-    with pinned(source_path, deadline) as reader:
-        report = plan(reader, root, target, deadline)
+    with pinned(source_path, deadline, require_memory=max_page_count is not None) as reader:
+        report = plan(reader, root, target, deadline, project_limit=project_limit)
         if report["status"] != "fits":
             raise ValueError("recovery capacity unavailable; no destination was created")
-        return _write(reader, deadline, root, target, report)
+        return _write(reader, deadline, root, target, report, project_limit, max_page_count)
 
 
-def _write(reader, deadline, root, target, report):
+def _write(reader, deadline, root, target, report, project_limit, max_page_count):
     descriptor, name = tempfile.mkstemp(prefix=".chess-recovery-", dir=target.parent)
     temporary = Path(name)
     try:
         os.close(descriptor)
-        guard = Guard(root, temporary, report, deadline)
-        copy_database(reader, temporary, deadline, guard)
+        guard = Guard(root, temporary, report, deadline, project_limit=project_limit)
+        copy_database(reader, temporary, deadline, guard, max_page_count=max_page_count)
         with temporary.open("rb") as stream:
             os.fsync(stream.fileno())
         guard.final()

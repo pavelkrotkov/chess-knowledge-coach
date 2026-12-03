@@ -108,6 +108,25 @@ def test_wal_online_backup_and_restore_preserve_all_history(tmp_path, monkeypatc
     expected_run = tuple(
         db.connection.execute("SELECT * FROM analysis_runs_read WHERE id=?", (run,)).fetchone()
     )
+    older_primary = db.connection.execute(
+        "INSERT INTO analysis_runs(game_id,engine,engine_version,config_json,nnue,compatibility_json) VALUES(1,'fixture','older',?,?,?)",
+        stored[:3],
+    ).lastrowid
+    assert isinstance(older_primary, int)
+    attach(db.connection, older_primary, stored[3])
+    db.connection.execute(
+        "INSERT INTO engine_outputs(run_id,position_id) VALUES(?,1)", (older_primary,)
+    )
+    primary_run = db.connection.execute(
+        "INSERT INTO analysis_runs(game_id,engine,engine_version,config_json,nnue,compatibility_json) VALUES(1,'fixture','v2',?,?,?)",
+        stored[:3],
+    ).lastrowid
+    assert isinstance(primary_run, int)
+    attach(db.connection, primary_run, stored[3])
+    db.connection.execute(
+        "INSERT INTO engine_outputs(run_id,position_id) VALUES(?,1)", (primary_run,)
+    )
+    db.connection.commit()
     db.connection.execute("UPDATE detector_input_settings SET compact=1 WHERE id=1")
     db.connection.execute("UPDATE digest_settings SET compact=1 WHERE id=1")
     db.connection.commit()
@@ -209,6 +228,7 @@ def test_wal_online_backup_and_restore_preserve_all_history(tmp_path, monkeypatc
         "games",
         "positions",
         "analysis_runs",
+        "engine_outputs",
         "analysis_provenance",
         "analysis_run_provenance",
         "analysis_provenance_settings",
@@ -293,6 +313,144 @@ def test_wal_online_backup_and_restore_preserve_all_history(tmp_path, monkeypatc
             } == before
     assert db.connection.execute("PRAGMA user_version").fetchone()[0] == source_version
     assert [tuple(row) for row in db.connection.execute("SELECT * FROM games")] == before["games"]
+    from types import SimpleNamespace
+
+    from chess_coach.analysis_history_layout import _run_index
+    from chess_coach.decision_runs import cheap_run
+    from chess_coach.recovery import _copy
+    from chess_coach.recovery_capacity import page_ceiling
+    from chess_coach.recovery_gzip_memory import configure
+
+    scoped_backup = tmp_path / "scoped-backup.sqlite"
+    scoped_restore = tmp_path / "scoped-restore.sqlite"
+    scoped_limit = 12 * 1024**3
+    pages = db.connection.execute("PRAGMA page_count").fetchone()[0]
+    with monkeypatch.context() as patch:
+        patch.setattr(recovery_capacity, "PROJECT_LIMIT", 1)
+        patch.setattr(recovery_physical, "PROJECT_LIMIT", 1)
+        patch.setattr(recovery_capacity_guard, "PROJECT_LIMIT", 1)
+        report = _copy(
+            source,
+            scoped_backup,
+            tmp_path,
+            check_only=True,
+            project_limit=scoped_limit,
+            max_page_count=pages,
+        )
+        assert report["project_limit_bytes"] == scoped_limit and report["status"] == "fits"
+        assert (
+            _copy(
+                source,
+                scoped_backup,
+                tmp_path,
+                project_limit=scoped_limit,
+                max_page_count=pages,
+            )
+            == scoped_backup
+        )
+        assert (
+            _copy(
+                scoped_backup,
+                scoped_restore,
+                tmp_path,
+                standalone=True,
+                project_limit=scoped_limit,
+                max_page_count=pages,
+            )
+            == scoped_restore
+        )
+        too_small = tmp_path / "too-small.sqlite"
+        with pytest.raises(sqlite3.Error) as failure:
+            _copy(
+                source,
+                too_small,
+                tmp_path,
+                project_limit=scoped_limit,
+                max_page_count=1,
+            )
+        assert failure.value.sqlite_errorcode & 255 == sqlite3.SQLITE_FULL
+        assert not too_small.exists() and not list(tmp_path.glob(".chess-recovery-*"))
+    assert scoped_backup.stat().st_ino != scoped_restore.stat().st_ino
+    assert scoped_backup.stat().st_ino != source.stat().st_ino
+    source_bytes = source.read_bytes()
+    wal_bytes = Path(str(source) + "-wal").read_bytes()
+    scoped_bytes = scoped_backup.read_bytes()
+    with sqlite3.connect(scoped_backup) as copy, sqlite3.connect(scoped_restore) as restored_copy:
+        for connection in (copy, restored_copy):
+            assert connection.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+            assert connection.execute("PRAGMA user_version").fetchone()[0] == source_version
+            assert {
+                name: connection.execute(f"SELECT * FROM {name}").fetchall() for name in tables
+            } == before
+        names = [
+            row[0]
+            for row in copy.execute(
+                "SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
+            )
+        ]
+        for name in names:
+            query = 'SELECT * FROM "' + name.replace('"', '""') + '"'
+            rows = copy.execute(query).fetchall()
+            assert rows == restored_copy.execute(query).fetchall()
+            assert rows == [tuple(row) for row in db.connection.execute(query)]
+        target = SimpleNamespace(connection=restored_copy)
+        primary = tuple(cheap_run(target, 1, 1, None))
+        explicit = tuple(cheap_run(target, 1, 1, run))
+        fallback = tuple(cheap_run(target, 1, 999, None))
+        assert primary[0] == primary_run > older_primary
+        assert cheap_run(target, 1, 1, older_primary)[0] == older_primary
+        assert explicit == expected_run and fallback == expected_run
+        restored_copy.execute("PRAGMA foreign_keys=ON")
+        restored_copy.execute("PRAGMA cache_spill=OFF")
+        configure(restored_copy)
+        ceiling = restored_copy.execute("PRAGMA page_count").fetchone()[0] + 16
+
+        ddl = "CREATE INDEX idx_analysis_runs_game_id ON analysis_runs(game_id)"
+
+        def create_index(*, reject=False):
+            restored_copy.execute("BEGIN IMMEDIATE")
+            try:
+                page_ceiling(restored_copy, ceiling, apply=True)
+                restored_copy.execute(ddl)
+                keys = restored_copy.execute(
+                    "SELECT name,desc,coll FROM pragma_index_xinfo(?) WHERE key=1",
+                    ("idx_analysis_runs_game_id",),
+                ).fetchall()
+                assert keys == [("game_id", 0, "BINARY")]
+                indexes = restored_copy.execute("PRAGMA index_list(analysis_runs)").fetchall()
+                assert len(indexes) == 1
+                assert tuple(indexes[0][1:]) == ("idx_analysis_runs_game_id", 0, "c", 0)
+                if reject:
+                    raise ValueError("fixture rollback")
+                page_ceiling(restored_copy, ceiling, apply=False)
+                restored_copy.commit()
+            except BaseException:
+                restored_copy.rollback()
+                raise
+
+        with pytest.raises(ValueError, match="fixture rollback"):
+            create_index(reject=True)
+        assert not restored_copy.in_transaction
+        assert restored_copy.execute("PRAGMA index_list(analysis_runs)").fetchall() == []
+        create_index()
+        assert _run_index(restored_copy) is None
+        assert restored_copy.execute("PRAGMA user_version").fetchone()[0] == source_version == 42
+        assert restored_copy.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
+        assert restored_copy.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert [
+            tuple(cheap_run(target, 1, position, selected))
+            for position, selected in ((1, None), (1, run), (999, None))
+        ] == [primary, explicit, fallback]
+        assert (
+            restored_copy.execute(
+                "SELECT sql FROM sqlite_schema WHERE type='index' AND name=?",
+                ("idx_analysis_runs_game_id",),
+            ).fetchone()[0]
+            == "CREATE INDEX idx_analysis_runs_game_id ON analysis_runs(game_id)"
+        )
+    assert source.read_bytes() == source_bytes
+    assert Path(str(source) + "-wal").read_bytes() == wal_bytes
+    assert scoped_backup.read_bytes() == scoped_bytes
     db.close()
 
 

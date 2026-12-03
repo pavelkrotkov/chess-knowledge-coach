@@ -19,7 +19,7 @@ def _file_state(path):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
-def physical(source, root, target, deadline, *, working_bytes=None):
+def physical(source, root, target, deadline, *, working_bytes=None, project_limit=None):
     """Estimate capacity using only stable file metadata, with no SQLite open."""
     wal = Path(str(source) + "-wal")
     before = (_file_state(source), _file_state(wal))
@@ -37,7 +37,8 @@ def physical(source, root, target, deadline, *, working_bytes=None):
     size = min(_size(before), _size(after)) if after[0] else _size(before)
     working = _working(size, working_bytes)
     required = size + working + RESERVE + SOURCE_ALLOWANCE
-    fits = usage + required <= PROJECT_LIMIT and free >= required
+    limit = PROJECT_LIMIT if project_limit is None else project_limit
+    fits = usage + required <= limit and free >= required
     deadline.check()
     return {
         "status": _status(changed, after[0] is not None, fits),
@@ -47,7 +48,7 @@ def physical(source, root, target, deadline, *, working_bytes=None):
         "working_bytes": working,
         "reserve_bytes": RESERVE,
         "source_sidecar_allowance_bytes": SOURCE_ALLOWANCE,
-        "project_limit_bytes": PROJECT_LIMIT,
+        "project_limit_bytes": limit,
         "filesystem_free_bytes": free,
         "scope": "Unpinned physical file-size estimate, not a quota or verified backup; the actual copy checks a pinned snapshot. If unavailable, retry after the source settles.",
     }
