@@ -41,6 +41,7 @@ def main():
                         "back_rank",
                         "skewer",
                         "skewer_prevention",
+                        "king_shelter",
                         "double_mate",
                         "discovery_mate",
                         "discovery_material_prevention",

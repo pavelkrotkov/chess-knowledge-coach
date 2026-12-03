@@ -1,0 +1,21 @@
+<h3>Prepared king shelter consequences</h3>
+<p>These observations compare the same original position. A shelter diagram describes pawn locations and attacked squares; it does not establish overall king safety. The attack resource is a local conditional material consequence, not an assessment of overall compensation.</p>
+{% if prepared and prepared.king_shelter_policy is defined %}
+<p>The {{ prepared.king_shelter_policy.window }} window covers up to {{ prepared.king_shelter_policy.positions }} plies and {{ prepared.king_shelter_policy.games_per_branch }} games per branch.</p>
+{% for label, branch in (("Played", prepared.branches.played), ("Alternative", prepared.branches.alternative)) %}
+<section><h4>{{ label }} branch</h4>
+{% if branch.eligible is none %}<p>Matching context or preparation is unavailable; coverage is unknown.</p>{% else %}
+<p>Eligible {{ branch.eligible }}, selected {{ branch.selected }}, inspected {{ branch.analyzed }}, supported {{ branch.supported }}, without a supported example {{ branch.unsupported }}, censored {{ branch.censored }}, incomplete {{ branch.preparation_incomplete }}. Unvisited and unresolved observations remain unknown.</p>
+{% if branch.example %}{% set evidence = branch.example.certificate %}
+<p><a href="{{ branch.example.source }}">Public source example</a>, record {{ branch.example.record }}, ply {{ branch.example.ply }}. The recorded move was {{ branch.example.recorded_san }}.</p>
+{% if evidence.kind == "stationary_resource" %}
+<p>{{ evidence.root }} changes the king shelter and reveals a stationary checking piece. Every legal reply was checked against a named capture and bounded local exchange; later play and king safety remain unknown.</p>
+<p>The original shelter pawns were {{ evidence.certificate.before.pawns|join(", ") }}; afterwards they were {{ evidence.certificate.after.pawns|join(", ") }}. The conditional certificate covers {{ evidence.certificate.replies|length }} legal replies.</p>
+{% else %}
+<p>{{ evidence.recorded.san }} allowed an immediate mate; {{ evidence.alternative.san }} had no immediate mating reply in the complete bounded scan. After the conditional check {{ evidence.conditional_check.san }}, legal king replies include {{ evidence.conditional_check.king_replies|join(", ") }}. This is not a claim of overall safety.</p>
+<p>The original shelter pawns were {{ evidence.before.pawns|join(", ") }}; afterwards they were {{ evidence.after.pawns|join(", ") }}.</p>
+{% endif %}
+{% else %}<p>No worked example is available in these bounded checks; unsearched positions remain unknown.</p>{% endif %}
+{% endif %}</section>{% endfor %}
+<p>Source: <a href="{{ prepared.reference.source_archive }}">public rated-game archive</a>, <a href="{{ prepared.reference.license_url }}">{{ prepared.reference.license }}</a>.</p>
+{% else %}<p>No current shelter preparation is available for this pair and window. Coverage is unknown; preparation is an offline action.</p>{% endif %}

@@ -3938,6 +3938,32 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
         "a3 Nc6 f3 a6 g4 e5 h3 h6 b3 Qh4#",
     )
 
+    resource_histories = (
+        "Nf3 a5 g3 a4 Bg2 Ra6 O-O Ra7 Nh4 Na6 f3 d5 d3 d4 Nd2 c5 "
+        "Nb1 Qa5 Nd2 b5 Nb1 Qb6 Nd2 Qb7 Nb1 Qa8 Nd2 Kd7 Nb1 Kc6 Nd2 Kb7 f4+",
+        "g3 a5 Nf3 a4 Bg2 Ra6 O-O Ra7 Nh4 Na6 f3 d5 d3 d4 Nd2 c5 "
+        "Nb1 Qa5 Nd2 b5 Nb1 Qb6 Nd2 Qb7 Nb1 Qa8 Nd2 Kd7 Nb1 Kc6 Nd2 Kb7 f4+",
+    )
+
+    def resource_game(text, white, black):
+        board = chess.Board()
+        for san in text.split():
+            board.push_san(san)
+        value = chess.pgn.Game.from_board(board)
+        value.headers.update(
+            Event="Rated Blitz game",
+            White=white,
+            Black=black,
+            Result="1-0",
+            Date="2026.10.01",
+            UTCDate="2026.10.01",
+            UTCTime="12:06:00",
+            TimeControl="600+0",
+            WhiteElo="1700",
+            BlackElo="1650",
+        )
+        return value
+
     def game(text, white, black):
         board = chess.Board()
         for san in text.split():
@@ -3989,12 +4015,22 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
             "SELECT id FROM positions WHERE game_id=? AND ply=1", (game_id,)
         ).fetchone()[0]
         classify_game(db, game_id, version=VERSION, source_url=SOURCE)
+        ingest_pgn(db, str(resource_game(resource_histories[0], "learner", "synthetic peer")))
+        resource_id = db.connection.execute("SELECT max(id) FROM games").fetchone()[0]
+        resource_position = db.connection.execute(
+            "SELECT id FROM positions WHERE game_id=? AND ply=1", (resource_id,)
+        ).fetchone()[0]
+        classify_game(db, resource_id, version=VERSION, source_url=SOURCE)
         db.close()
         before = hashlib.sha256(db_path.read_bytes()).hexdigest()
         public = [
             str(game(history, f"Reference {number}", f"Peer {number}"))
             for number, history in enumerate(histories)
         ]
+        public.extend(
+            str(resource_game(history, f"Resource {number}", f"Peer {number}"))
+            for number, history in enumerate(resource_histories)
+        )
         noise = base64.b64encode(random.Random(801).randbytes(1_400_000)).decode()
         compressed = subprocess.run(
             ["/usr/bin/zstd", "-q", "-c"],
@@ -4019,8 +4055,8 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
 
         with httpx.Client(transport=httpx.MockTransport(response)) as client:
             acquire(root, "learner", client=client)
-        assert build_recent(root, "learner")["accepted"] == 4
-        assert build_history(root, "learner")["accepted"] == 4
+        assert build_recent(root, "learner")["accepted"] == 6
+        assert build_history(root, "learner")["accepted"] == 6
         patch.setenv("CHESS_DB", str(db_path))
         patch.setenv("CHESS_SUBJECT", "learner")
         args = [
@@ -4094,12 +4130,261 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
                 assert value["history_sha256"] and value["full_history_sha256"]
                 assert value["source_identity"] and value["record_hash"]
 
+        # The same qualified source supplies shelter/mate and stationary-resource examples.
+        shelter_args = [*args[:-1], "king_shelter"]
+        assert (
+            report(
+                root, "learner", game_id, position_id, "a2a3", "recent", proof_kind="king_shelter"
+            )["public_preparation"]
+            is None
+        )
+        patch.setattr(sys, "argv", [*shelter_args, "--prepare-public"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            cli.main()
+        shelter = json.loads(output.getvalue())
+        from chess_coach.king_safety_geometry import change as shelter_change
+        from chess_coach.king_safety_geometry import shelter as shelter_view
+
+        def selected_board(item, texts, factory):
+            matches = []
+            for text in texts:
+                source_game = factory(text, "Reference", "Peer")
+                moves = [move.uci() for move in source_game.mainline_moves()]
+                if digest(canonical(moves)) == item["full_history_sha256"]:
+                    matches.append(moves)
+            assert len(matches) == 1
+            moves = matches[0]
+            source_board = chess.Board()
+            for uci in moves[: item["ply"] - 1]:
+                source_board.push_uci(uci)
+            assert item["history_hash"] == history_hash(source_board)
+            recorded = source_board.parse_uci(moves[item["ply"] - 1])
+            assert item["recorded_san"] == source_board.san(recorded)
+            return source_board, recorded
+
+        for label, indexes in (("played", (0, 1)), ("alternative", (2, 3))):
+            item = shelter["branches"][label]["example"]
+            assert item is not None
+            source_board, recorded = selected_board(
+                item, [histories[index] for index in indexes], game
+            )
+            source_before = source_board.fen(), tuple(source_board.move_stack)
+            evidence = item["certificate"]
+            assert evidence["kind"] == "immediate_mate_contrast"
+            assert evidence["recorded"]["move"] == recorded.uci()
+            assert evidence["recorded"]["reason"] == "opponent_immediate_checkmate"
+            alternate = source_board.parse_uci(evidence["alternative"]["move"])
+            assert source_board.piece_type_at(alternate.from_square) == chess.PAWN
+            assert (
+                chess.square_name(alternate.from_square)
+                in shelter_view(source_board, source_board.turn)["zone"]
+            )
+            geometry = shelter_change(source_board, alternate)
+            assert geometry == (evidence["before"], evidence["after"])
+            assert evidence["alternative"]["reason"] == "no_immediate_checkmate_reply"
+            mating = evidence["recorded"]["mate_reply"]["uci"]
+            assert mating == evidence["conditional_check"]["uci"] == "d8h4"
+            lost_board = source_board.copy(stack=True)
+            lost_board.push(recorded)
+            lost_board.push_uci(mating)
+            assert lost_board.is_checkmate()
+            safe_board = source_board.copy(stack=True)
+            safe_board.push(alternate)
+            replies = list(safe_board.legal_moves)
+            assert {move.uci() for move in replies} == set(evidence["alternative"]["legal_replies"])
+            for move in replies:
+                examined = safe_board.copy(stack=True)
+                examined.push(move)
+                assert not examined.is_checkmate()
+            checking = safe_board.parse_uci(mating)
+            assert safe_board.gives_check(checking)
+            safe_board.push(checking)
+            king_replies = {
+                safe_board.san(move)
+                for move in safe_board.legal_moves
+                if safe_board.piece_type_at(move.from_square) == chess.KING
+            }
+            assert king_replies
+            assert king_replies == set(evidence["conditional_check"]["king_replies"])
+            assert (source_board.fen(), tuple(source_board.move_stack)) == source_before
+
+        resource_args = [
+            "opening-profile",
+            "--project-root",
+            str(root),
+            "--game-id",
+            str(resource_id),
+            "--position-id",
+            str(resource_position),
+            "--alternative",
+            "g2g3",
+            "--reference",
+            "recent",
+            "--proof-kind",
+            "king_shelter",
+        ]
+        patch.setattr(sys, "argv", [*resource_args, "--prepare-public"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            cli.main()
+        resources = json.loads(output.getvalue())
+        from chess_coach.king_shelter_stationary import assess, verify
+
+        for label, index in (("played", 0), ("alternative", 1)):
+            item = resources["branches"][label]["example"]
+            assert item is not None
+            source_board, recorded = selected_board(
+                item, [resource_histories[index]], resource_game
+            )
+            source_before = source_board.fen(), tuple(source_board.move_stack)
+            evidence = item["certificate"]
+            assert evidence["kind"] == "stationary_resource"
+            proof = evidence["certificate"]
+            root_move = source_board.parse_uci(proof["root"])
+            assert proof["root"] == "f3f4" and proof["checker"] == "g2"
+            assert evidence["root"] == source_board.san(root_move)
+            assert item["recorded_san"] == source_board.san(recorded)
+            assert proof["rear"] == "a8" and proof["rear_piece"] == "q"
+            assert proof["before"]["king"] == proof["after"]["king"] == "g1"
+            assert "f3" in proof["before"]["pawns"] and "f3" not in proof["after"]["pawns"]
+            assert shelter_change(source_board, root_move) == (proof["before"], proof["after"])
+            assert source_board.piece_at(chess.G2) == chess.Piece(chess.BISHOP, chess.WHITE)
+            after_root = source_board.copy(stack=True)
+            after_root.push(root_move)
+            assert after_root.piece_at(chess.G2) == source_board.piece_at(chess.G2)
+            assert set(after_root.checkers()) == {chess.G2}
+            assert proof["king"] == chess.square_name(after_root.king(after_root.turn))
+            assert {reply["move"] for reply in proof["replies"]} == {
+                move.uci() for move in after_root.legal_moves
+            }
+            assert proof["replies"]
+            for reply in proof["replies"]:
+                continuation = after_root.copy(stack=True)
+                evasion = continuation.parse_uci(reply["move"])
+                assert continuation.san(evasion) == reply["san"]
+                continuation.push(evasion)
+                capture = continuation.parse_uci(reply["capture"])
+                assert capture.uci() == "g2a8" and continuation.san(capture) == reply["capture_san"]
+                assert reply["net"] >= 6
+            fresh = assess(source_board, root_move, lambda: None)
+            assert fresh is not None and json.loads(json.dumps(fresh)) == proof
+            assert (source_board.fen(), tuple(source_board.move_stack)) == source_before
+
+        board = chess.Board()
+        for san in resource_histories[0].split()[:-1]:
+            board.push_san(san)
+        fen, stack = board.fen(), tuple(board.move_stack)
+        root_move = board.parse_san("f4+")
+        proof = assess(board, root_move, lambda: None)
+        assert proof is not None and verify(board, root_move, proof, lambda: None)
+        assert not verify(board, root_move, None, lambda: None)
+        assert board.fen() == fen and tuple(board.move_stack) == stack
+
+        # Fixed full-history counterplay control: h3/e3 replace one knight out-and-back.
+        counterplay_history = (
+            "Nf3 a5 g3 a4 Bg2 Ra6 O-O Ra7 Nh4 Na6 f3 d5 d3 d4 "
+            "h3 c5 e3 Qa5 Nd2 b5 Nb1 Qb6 Nd2 Qb7 Nb1 Qa8 "
+            "Nd2 Kd7 Nb1 Kc6 Nd2 Kb7"
+        )
+        counterplay = chess.Board()
+        for san in counterplay_history.split():
+            counterplay.push_san(san)
+        rejected_move = counterplay.parse_san("f4+")
+        counterplay_after = counterplay.copy(stack=True)
+        counterplay_after.push(rejected_move)
+        assert set(counterplay_after.checkers()) == {chess.G2}
+        off_target = set()
+        for reply in counterplay_after.legal_moves:
+            continuation = counterplay_after.copy(stack=True)
+            continuation.push(reply)
+            capture = chess.Move.from_uci("g2a8")
+            if capture not in continuation.legal_moves:
+                continue
+            continuation.push(capture)
+            off_target.update(
+                move.uci() for move in continuation.legal_moves if continuation.is_capture(move)
+            )
+        assert off_target & {"c8h3", "d4e3"}
+        import chess_coach.skewer_game_consequence as consequence
+
+        counterplay_state = counterplay.fen(), tuple(counterplay.move_stack)
+        reasons = []
+        original_counterplay = consequence.counterplay_reason
+
+        def observed_counterplay(*args, **kwargs):
+            value = original_counterplay(*args, **kwargs)
+            reasons.append(value)
+            return value
+
+        with patch.context() as guarded:
+            guarded.setattr(consequence, "counterplay_reason", observed_counterplay)
+            assert assess(counterplay, rejected_move, lambda: None) is None
+        assert "other_capture_unresolved" in reasons
+        assert (counterplay.fen(), tuple(counterplay.move_stack)) == counterplay_state
+
+        # Castling and a later luft move remain legal nominations from actual source history.
+        from chess_coach.opening_public_shelter_budget import Budget as ShelterBudget
+        from chess_coach.opening_public_shelter_roots import roots as shelter_roots
+
+        castle_board = chess.Board()
+        source_sans = resource_histories[0].split()
+        for san in source_sans[:6]:
+            castle_board.push_san(san)
+        castle = castle_board.parse_san("O-O")
+        assert castle in list(
+            shelter_roots(castle_board, castle, ShelterBudget(time.monotonic() + 10))
+        )
+        castle_geometry = shelter_change(castle_board, castle)
+        assert castle_geometry[0]["king"] == "e1" and castle_geometry[1]["king"] == "g1"
+        castle_board.push(castle)
+        castle_board.push_san("Ra7")
+        luft = castle_board.parse_san("h3")
+        assert luft in list(shelter_roots(castle_board, luft, ShelterBudget(time.monotonic() + 10)))
+        luft_before, luft_after = shelter_change(castle_board, luft)
+        assert "h2" in luft_before["pawns"] and "h3" in luft_after["pawns"]
+
+        from chess_coach.opening_public_shelter_scan import scan as shelter_scan
+
+        untouched = shelter_scan(
+            [(1, board, root_move)], {}, "invented", [], [], time.monotonic() - 1
+        )
+        assert untouched["checked"] == 0 and untouched["unvisited"] == 2
+        assert untouched["incomplete"] and untouched["example"] is None
+        with patch.context() as late:
+            late.setattr(
+                "chess_coach.opening_public_shelter_scan_pass.resource",
+                lambda *_args: {"kind": "stationary_resource", "root": "f4+", "certificate": proof},
+            )
+
+            def stop_later(*_args):
+                raise TimeoutError("invented late boundary")
+
+            late.setattr("chess_coach.opening_public_shelter_scan_pass.contrast", stop_later)
+            partial = shelter_scan(
+                [(1, board, root_move)],
+                {"source": "https://example.invalid", "record": 1, "record_hash": "synthetic"},
+                "invented",
+                [root_move.uci()],
+                [],
+                time.monotonic() + 10,
+            )
+            assert (
+                partial["incomplete"] and partial["example"]["certificate"]["certificate"] == proof
+            )
+            assert partial["unvisited"] == 0 and partial["entered"]
+
         def forbidden(*_args, **_kwargs):
             pytest.fail("proof, engine, or provider on private read")
 
         with patch.context() as read:
             read.setattr(defense_game, "observe", forbidden)
             read.setattr(verifier, "judge", forbidden)
+            read.setattr("chess_coach.opening_public_proof_evaluate.shelter_evaluate", forbidden)
+            read.setattr("chess_coach.opening_public_shelter_resource.assess", forbidden)
+            read.setattr("chess_coach.opening_public_shelter_resource.verify", forbidden)
+            read.setattr("chess_coach.opening_public_shelter_mate.observe", forbidden)
+            read.setattr("chess_coach.opening_public_shelter_mate_verify.judge", forbidden)
             read.setattr(chess.engine.SimpleEngine, "popen_uci", forbidden)
             read.setattr(httpx.Client, "send", forbidden)
             read.setattr(mastery, "update_mastery", forbidden)
@@ -4113,6 +4398,26 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
             with contextlib.redirect_stdout(output):
                 cli.main()
             assert json.loads(output.getvalue())["public_preparation"] == shown
+            assert (
+                report(
+                    root,
+                    "learner",
+                    resource_id,
+                    resource_position,
+                    "g2g3",
+                    "recent",
+                    proof_kind="king_shelter",
+                )["public_preparation"]["branches"]
+                == resources["branches"]
+            )
+            read.setattr(sys, "argv", resource_args)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                cli.main()
+            assert (
+                json.loads(output.getvalue())["public_preparation"]["branches"]
+                == resources["branches"]
+            )
             app = create_app(
                 db_path=db_path,
                 project_root=root,
@@ -4138,6 +4443,21 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
             assert page.status_code == 200
             assert "no-store" in page.headers["Cache-Control"]
             assert b"newly allowed" in page.data and b"anchored preexisting" in page.data
+            shelter_route = f"/repertoire/games/{resource_id}/openings/{resource_position}/profile"
+            page = client.get(
+                shelter_route,
+                base_url="https://coach.invalid",
+                query_string={
+                    "reference": "recent",
+                    "alternative": "g2g3",
+                    "proof_kind": "king_shelter",
+                },
+                headers={"Tailscale-User-Login": "fixture"},
+            )
+            assert page.status_code == 200 and "no-store" in page.headers["Cache-Control"]
+            assert (
+                b"stationary checking piece" in page.data and b"overall compensation" in page.data
+            )
             prefix_path = planning / PREFIX_NAME
             original = prefix_path.read_bytes()
             prefix_path.chmod(0o600)
@@ -4156,6 +4476,18 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
                 )
                 assert stale.status_code == 200
                 assert b"No current immediate-mate defense preparation" in stale.data
+                assert (
+                    report(
+                        root,
+                        "learner",
+                        resource_id,
+                        resource_position,
+                        "g2g3",
+                        "recent",
+                        proof_kind="king_shelter",
+                    )["public_preparation"]
+                    is None
+                )
             finally:
                 with prefix_path.open("r+b") as stream:
                     stream.write(original[:1])

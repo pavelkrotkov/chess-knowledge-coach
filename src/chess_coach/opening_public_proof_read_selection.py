@@ -35,6 +35,7 @@ def qualified(kind, value, full):
         "anchored_backrank",
         "skewer",
         "skewer_prevention",
+        "king_shelter",
         "double_mate",
         "discovery_mate",
         "discovery_material_prevention",

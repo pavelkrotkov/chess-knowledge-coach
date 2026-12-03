@@ -21,6 +21,7 @@ from .opening_public_pin_prevention import evaluate as pin_prevention_evaluate
 from .opening_public_prevention import evaluate as prevention_evaluate
 from .opening_public_proof_prepare import branches
 from .opening_public_rook_activity import evaluate as rook_file_evaluate
+from .opening_public_shelter import evaluate as shelter_evaluate
 from .opening_public_short_mate import evaluate as short_mate_evaluate
 from .opening_public_skewer import evaluate as skewer_evaluate
 from .opening_public_skewer_prevention import evaluate as skewer_prevention_evaluate
@@ -40,6 +41,7 @@ def evaluate(index, base, identity, full, start, deadline):
         (MATE, partial(discovery_defense_evaluate, family=MATE)),
         ("skewer", skewer_evaluate),
         ("skewer_prevention", skewer_prevention_evaluate),
+        ("king_shelter", shelter_evaluate),
         ("back_rank", back_rank_evaluate),
         ("created_backrank", created_backrank_evaluate),
         ("anchored_backrank", created_backrank_evaluate),

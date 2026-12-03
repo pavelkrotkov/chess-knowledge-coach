@@ -56,6 +56,7 @@ def prepare(
     skewer_prevention=False,
     discovery_material_prevention=False,
     discovery_mate_prevention=False,
+    king_shelter=False,
 ):
     kind = normalize(
         forks,
@@ -74,6 +75,7 @@ def prepare(
                 skewer_prevention,
                 discovery_material_prevention,
                 discovery_mate_prevention,
+                king_shelter,
             )
         )
         else fork_window,
@@ -101,6 +103,7 @@ def prepare(
         skewer=skewer_prevention,
         material_defense=discovery_material_prevention,
         mate_defense=discovery_mate_prevention,
+        shelter=king_shelter,
     )
     pv_mode = kind in {"capture_pv", "defense_pv"}
     start = time.monotonic()

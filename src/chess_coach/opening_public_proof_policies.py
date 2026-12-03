@@ -22,6 +22,7 @@ from .opening_public_pin_prevent_policy import policy as pin_prevention_policy
 from .opening_public_prevention_policy import prevention
 from .opening_public_proof_versions import continuation
 from .opening_public_rook_policy import policy as rook_file_policy
+from .opening_public_shelter_policy import policy as shelter_policy
 from .opening_public_short_mate_policy import policy as short_mate_policy
 from .opening_public_skewer_policy import policy as skewer_policy
 from .opening_public_skewer_prevention_policy import policy as skewer_prevention_policy
@@ -47,6 +48,7 @@ def choose(base, full, kind, window):
         "anchored_backrank": anchored_backrank_policy,
         "skewer": skewer_policy,
         "skewer_prevention": skewer_prevention_policy,
+        "king_shelter": shelter_policy,
         "double_mate": double_mate_policy,
         "discovery_mate": discovery_mate_policy,
         MATERIAL: partial(discovery_defense_policy, family=MATERIAL),

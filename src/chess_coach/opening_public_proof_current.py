@@ -26,6 +26,7 @@ def selected(directory, identity, root, subject, deadline, window, *, kind="fork
         "anchored_backrank",
         "skewer",
         "skewer_prevention",
+        "king_shelter",
         "double_mate",
         "discovery_mate",
         "discovery_material_prevention",

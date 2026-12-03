@@ -16,7 +16,12 @@ def read(report, arguments, args):
     options = (
         {"render": render}
         if args.proof_kind
-        in {"skewer_prevention", "discovery_material_prevention", "discovery_mate_prevention"}
+        in {
+            "skewer_prevention",
+            "discovery_material_prevention",
+            "discovery_mate_prevention",
+            "king_shelter",
+        }
         else {}
     )
     value = report(
