@@ -46,7 +46,8 @@ def _branch(key, items, verified):
 
 def _verify(db, learner, key, item, budget, cache, report):
     try:
-        return verify(db, learner, key, item, budget, cache)
+        histories = report.setdefault("_target_histories", {})
+        return verify(db, learner, key, item, budget, cache, _histories=histories)
     except PreviewUnavailable:
         report["deferred"] += 1
         report["partial"] = True

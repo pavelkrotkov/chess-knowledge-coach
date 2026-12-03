@@ -7,7 +7,7 @@ from .tactical_course_budget import PreviewUnavailable
 from .tactical_course_deadline import PreviewDeadline
 
 
-def nomination(db, root, learner, report):
+def nomination(db, root, learner, report, *, shared=False, checked_items=None):
     branch = report.get("branch")
     if branch is None:
         return {"status": "withheld", "reason": "repeated_branch_unavailable"}
@@ -16,7 +16,9 @@ def nomination(db, root, learner, report):
     if len(games) < 2:
         return {"status": "withheld", "reason": "same_branch_not_repeated"}
     try:
-        return join(db, root, learner, report, branch, games)
+        return join(
+            db, root, learner, report, branch, games, shared=shared, checked_items=checked_items
+        )
     except (
         sqlite3.Error,
         OSError,

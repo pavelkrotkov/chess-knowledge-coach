@@ -7494,6 +7494,69 @@ def _opening_fit_route(monkeypatch, tmp_path):
             assert source["branches"]["played"]["forks"]["example"]["kind"] == "material"
             assert source["branches"]["played"]["forks"]["censored"] == 1
 
+            # Coverage belongs to the selected fork, not the capture envelope.
+            from copy import deepcopy
+
+            from chess_coach.opening_branch_target_coverage import complete as branch_complete
+
+            coverage_case = deepcopy(source)
+            root_coverage = coverage_case["branches"]["played"]
+            root_coverage.update(
+                status="prepared",
+                selected=1,
+                analyzed=1,
+                incomplete=0,
+                unsupported=0,
+                censored=0,
+                more_eligible=False,
+                unknown_context=0,
+            )
+            coverage_case["sample"]["truncated"] = False
+            fork_coverage = root_coverage["forks"]
+            fork_coverage.update(
+                selected=1,
+                attempted=1,
+                analyzed=1,
+                interrupted=False,
+                unsupported=0,
+                incomplete=0,
+                more_eligible=False,
+                unknown_context=0,
+            )
+            assert fork_coverage["censored"] == 1
+            assert not branch_complete(coverage_case, {}, "fork", "initial", "played")
+            fork_coverage["censored"] = 0
+            assert branch_complete(coverage_case, {}, "fork", "initial", "played")
+
+            import chess_coach.opening_fork_nomination_owned as legacy_owned
+            from chess_coach.opening_queue_budget import BrowserBudget
+
+            legacy_games = [
+                item
+                for item in exploration["branch"]["games"]
+                if item["played_uci"] == exemplar["played_uci"]
+            ]
+            legacy_items = legacy_owned.observations(
+                nomination_db, "learner", legacy_games, BrowserBudget(nomination_db)
+            )
+            assert legacy_items is not None
+
+            def no_second_evidence_scan(*_args, **_kwargs):
+                pytest.fail("combined report repeated the legacy evidence scan")
+
+            with patch.context() as combined:
+                combined.setattr(legacy_owned, "evidence", no_second_evidence_scan)
+                general = exploration_report(nomination_db, recent_root, "learner", fork=True)
+            assert general["fork_nomination"]["observations"] == legacy_items
+            fork_target = next(
+                item
+                for item in general["branch_targets"]["owned"]["targets"]
+                if (item["skill"], item["operation"]) == ("fork", "execute")
+            )
+            assert fork_target["miss_games"] >= 2
+            assert fork_target["status"] in {"reviewed", "provisional"}
+            assert fork_target["public"]["status"] in {"matched", "provisional_match"}
+
             # The independent center observations and public windows support
             # the played branch in one pair; a different candidate has its
             # own material fork certificate in the same source-bound decision.

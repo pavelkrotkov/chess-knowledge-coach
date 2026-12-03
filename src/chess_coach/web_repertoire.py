@@ -5,6 +5,7 @@ from flask import Blueprint, abort, current_app, redirect, render_template, requ
 from .opening_decision import inspect
 from .opening_experiment import assess as assess_experiment
 from .opening_experiment import qualified as qualifies_experiment
+from .opening_explore_render import render as render_explore
 from .opening_explore_view import report as explore_report
 from .opening_queue_request import admit
 from .opening_queue_view import statuses
@@ -37,12 +38,13 @@ def opening_explore():
             current_app.config["PROJECT_ROOT"],
             current_app.config["SUBJECT"],
             fork=request.args.get("fork_nomination", ""),
+            render=render_explore,
         )
     except (Exception, PreviewDeadline):
         return render_template(
             "error.html", message="This opening sample could not be checked now. Please try again."
         ), 503
-    return render_template("opening_explore.html", report=report)
+    return report
 
 
 @repertoire_views.get("/repertoire/unfamiliar")
