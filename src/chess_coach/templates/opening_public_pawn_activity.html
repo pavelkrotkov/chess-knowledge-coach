@@ -1,0 +1,18 @@
+<h3>Prepared public pawn activity</h3>
+<p>These examples describe a pawn-supported piece's locally favorable capture and a separate conditional defense. They do not establish a forced line, a mistake, or overall compensation for a pawn weakness.</p>
+{% if prepared and prepared.pawn_activity_policy is defined %}
+<p>The initial window covers up to {{ prepared.pawn_activity_policy.positions }} plies and {{ prepared.pawn_activity_policy.games_per_branch }} independent games per branch. Uninspected candidates and later play remain unknown.</p>
+{% for label, branch in (("Played", prepared.branches.played), ("Alternative", prepared.branches.alternative)) %}
+<section><h4>{{ label }} branch</h4>
+{% if branch.eligible is none %}<p>Matching context or preparation is unavailable; counts are unknown.</p>{% else %}
+<p>Eligible: {{ branch.eligible }}; excluded by nominal context: {{ branch.excluded_context }}; unknown context: {{ branch.unknown_context }}; selected: {{ branch.selected }}; analyzed: {{ branch.analyzed }}; with observed pawn geometry: {{ branch.applicable }}; with a supported example: {{ branch.supported }}; unsupported: {{ branch.unsupported }}; censored: {{ branch.censored }}; ended before the window: {{ branch.ended_before_window }}; preparation incomplete: {{ branch.preparation_incomplete }}{% if branch.interrupted %}; preparation was interrupted{% endif %}. Counts can overlap. Exchange nodes used: {{ branch.exchange_nodes }}; games stopped by node limit: {{ branch.limit_games.nodes }}; deadline: {{ branch.limit_games.deadline }}; pair limit: {{ branch.limit_games.pairs }}; activity limit: {{ branch.limit_games.activity }}.</p>
+{% if branch.example %}
+{% set proof = branch.example.proof %}{% set defense = proof.defense %}
+<p><a href="{{ branch.example.source }}">Public example</a>, record {{ branch.example.record }}, ply {{ branch.example.ply }}. {{ branch.example.side_to_move|capitalize }} was to move; the recorded move was {{ branch.example.recorded_san }}.</p>
+<p>The {{ defense.pawn_kind }} pawn on {{ defense.pawn_origin }} supports the {{ defense.piece }} on {{ defense.target }}. From the original position that piece can play {{ proof.san }}; the complete bounded exchange on its destination gives the mover {{ proof.gain }} material points. Other replies and later threats are not assessed.</p>
+<p>As separate alternatives from that same position, {{ branch.example.display[0] }} retains the support and {{ branch.example.display[3] }} does not. If the opponent plays the named capture {{ branch.example.display[1] }}, the pawn can reply {{ branch.example.display[2] }} in the supported line. The compared opponent gains are {{ defense.opponent_supported_gain }} and {{ defense.opponent_unsupported_gain }}. The capture and these quiet roots are alternatives, not a forced sequence.</p>
+<p>The exchange examines recaptures on one square, up to {{ prepared.pawn_activity_policy.exchange_plies }} plies and {{ prepared.pawn_activity_policy.exchange_nodes_per_game }} shared nodes per game.</p>
+{% else %}<p>No supported example is available in the completed checks; unsearched or unresolved positions remain unknown.</p>{% endif %}
+{% endif %}</section>{% endfor %}
+<p>Source: <a href="{{ prepared.reference.source_archive }}">public rated-game archive</a>, <a href="{{ prepared.reference.license_url }}">{{ prepared.reference.license }}</a>.</p>
+{% else %}<p>No current pawn-activity preparation is available for this pair. Coverage is unknown; preparation is an offline action.</p>{% endif %}

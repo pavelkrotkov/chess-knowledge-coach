@@ -52,6 +52,7 @@ def lookup(
         if proof_kind in {
             "mate",
             "pin",
+            "pawn_activity",
             "short_mate",
             "back_rank",
             "created_backrank",

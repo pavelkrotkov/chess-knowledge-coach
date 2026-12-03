@@ -19,10 +19,12 @@ def normalize(
     created_backrank=False,
     anchored_backrank=False,
     pin=False,
+    pawn_activity=False,
 ):
     if mate and any((protection, capture_pv, defense_pv)):
         raise ValueError("invalid mate selection")
     choices = (
+        (pawn_activity, "pawn_activity"),
         (anchored_backrank, "anchored_backrank"),
         (pin, "pin"),
         (created_backrank, "created_backrank"),
@@ -41,6 +43,24 @@ def normalize(
     )
     kind = next((name for enabled, name in choices if enabled), "capture")
     invalid = {
+        "pawn_activity": (
+            forks,
+            prevent,
+            protection,
+            capture_pv,
+            defense_pv,
+            mate,
+            short_mate,
+            back_rank,
+            skewer,
+            double_mate,
+            discovery_material,
+            discovery_opportunity,
+            created_backrank,
+            anchored_backrank,
+            pin,
+            window != "initial",
+        ),
         "anchored_backrank": (
             forks,
             prevent,
@@ -166,6 +186,7 @@ def normalize(
         ),
     }
     messages = {
+        "pawn_activity": "invalid pawn activity selection",
         "anchored_backrank": "invalid anchored back-rank defense selection",
         "pin": "invalid pin selection",
         "created_backrank": "invalid created back-rank defense selection",
