@@ -44,6 +44,7 @@ def prepare(
     created_backrank=False,
     anchored_backrank=False,
     pin=False,
+    pawn_activity=False,
 ):
     kind = normalize(
         forks,
@@ -62,6 +63,7 @@ def prepare(
         created_backrank=created_backrank,
         anchored_backrank=anchored_backrank,
         pin=pin,
+        pawn_activity=pawn_activity,
     )
     pv_mode = kind in {"capture_pv", "defense_pv"}
     start = time.monotonic()

@@ -93,6 +93,7 @@ def prepare_public(
     created_backrank=False,
     anchored_backrank=False,
     pin=False,
+    pawn_activity=False,
 ):
     from .opening_public_proof import prepare
 
@@ -120,4 +121,5 @@ def prepare_public(
             created_backrank=created_backrank,
             anchored_backrank=anchored_backrank,
             pin=pin,
+            pawn_activity=pawn_activity,
         )

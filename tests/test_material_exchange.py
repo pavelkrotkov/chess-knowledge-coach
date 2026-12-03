@@ -199,6 +199,37 @@ def test_pawn_exchange_evidence_is_checked_and_history_is_preserved(monkeypatch)
     assert (evidence.capture, evidence.pawn_recapture) == ("g6e5", "d4e5")
     assert (evidence.opponent_supported_gain, evidence.opponent_unsupported_gain) == (0, 3)
     assert evidence.owner_difference == 3
+
+    # The same original-history piece has a separate locally favorable capture.
+    import time
+
+    from chess_coach.opening_public_pawn_consequence import Limit
+    from chess_coach.opening_public_pawn_search import inspect
+
+    state = {
+        "pairs": 0,
+        "activity": 0,
+        "budget": [0],
+        "incomplete": False,
+        "unsupported": False,
+        "applicable": False,
+    }
+    active = inspect(board, chess.Move.from_uci("a2a3"), state, time.monotonic() + 5)
+    assert active is not None
+    assert active["move"] == "e5c4" and active["gain"] == 1
+    assert active["defense"]["pawn_origin"] == "d4"
+    assert active["defense"]["target"] == "e5"
+    assert active["defense"]["capture"] == "g6e5"
+    assert 0 < active["nodes_used"] < 64
+    assert (
+        board.fen(en_passant="fen", promoted=True),
+        board.root().fen(en_passant="fen", promoted=True),
+        tuple(board.move_stack),
+        board.chess960,
+    ) == original
+    with pytest.raises(Limit):
+        inspect(board, chess.Move.from_uci("a2a3"), state, time.monotonic() - 1)
+
     assert (evidence.nodes_used, evidence.node_limit, evidence.ply_limit, budget[0]) == (
         3,
         64,
