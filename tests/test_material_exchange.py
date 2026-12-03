@@ -222,13 +222,23 @@ def test_pawn_exchange_evidence_is_checked_and_history_is_preserved(monkeypatch)
     assert (missing.status, missing.reason, missing.evidence) == ("unknown", "history", None)
     altered_clock = board.copy(stack=True)
     altered_clock.halfmove_clock += 1
-    mismatched = assess(
-        replace(request, board=altered_clock), deadline=10.0, budget=[0], clock=lambda: 0.0
+    altered_before = (
+        altered_clock.fen(en_passant="fen", promoted=True),
+        altered_clock.halfmove_clock,
+        tuple(altered_clock.move_stack),
     )
+    altered_request = replace(request, board=altered_clock)
+    mismatched = assess(altered_request, deadline=10.0, budget=[0], clock=lambda: 0.0)
     assert (mismatched.status, mismatched.reason, mismatched.evidence) == (
         "unknown",
         "history",
         None,
+    )
+    assert not verify(altered_request, result, deadline=10.0, budget=[0], clock=lambda: 0.0)
+    assert altered_before == (
+        altered_clock.fen(en_passant="fen", promoted=True),
+        altered_clock.halfmove_clock,
+        tuple(altered_clock.move_stack),
     )
 
     guarded = board.copy(stack=True)

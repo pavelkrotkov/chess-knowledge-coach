@@ -39,8 +39,8 @@ def _compare(
 
 
 def _proof(board, pawn, target, kept, lost, capture, budget, check):
+    history, board = _history(board, check)
     _safe_board(board)
-    history = _history(board, check)
     kind, piece = _initial(board, pawn, target)
     start = budget[0]
     first, pawn_first = _root(board, kept, pawn, target)

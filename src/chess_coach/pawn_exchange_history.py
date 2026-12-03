@@ -19,7 +19,9 @@ def _safe_board(board: chess.Board) -> None:
         _stop("position")
 
 
-def _history(board: chess.Board, check: Callable[[], None]) -> str:
+def _history(board: chess.Board, check: Callable[[], None]) -> tuple[str, chess.Board]:
+    if not board.is_valid():
+        _stop("history")
     root = board.root()
     start = chess.Board()
     if board.chess960 or root.fen(en_passant="fen", promoted=True) != start.fen(
@@ -34,6 +36,11 @@ def _history(board: chess.Board, check: Callable[[], None]) -> str:
             _stop("history")
         replay.push(move)
         moves.append(move.uci())
-    if replay.fen(en_passant="fen", promoted=True) != board.fen(en_passant="fen", promoted=True):
+    replay_state = (replay.fen(en_passant="fen", promoted=True), replay.castling_rights)
+    supplied_state = (board.fen(en_passant="fen", promoted=True), board.castling_rights)
+    if replay_state != supplied_state:
         _stop("history")
-    return digest(canonical({"root": root.fen(en_passant="fen", promoted=True), "moves": moves}))
+    identity = digest(
+        canonical({"root": root.fen(en_passant="fen", promoted=True), "moves": moves})
+    )
+    return identity, replay
