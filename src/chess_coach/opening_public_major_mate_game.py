@@ -25,6 +25,7 @@ def inspect(db, row, binding, branch, start, deadline):
         check(deadline)
         mates = immediate(board, deadline)
         line = recorded(board, moves[ply - 1 : last], deadline) if last == len(moves) else None
+        check(deadline)
         if mates or line:
             value = example(
                 db, row, binding, source, moves, rows, ply, board, played, mates, start, deadline
@@ -34,6 +35,7 @@ def inspect(db, row, binding, branch, start, deadline):
                 **observation(censored, example=value, analyzed=True),
                 "applicable": int(applicable),
             }
+    check(deadline)
     return {**observation(censored, analyzed=True), "applicable": int(applicable)}
 
 

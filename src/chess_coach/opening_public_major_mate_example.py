@@ -14,7 +14,9 @@ def major(board):
 
 def immediate(board, deadline):
     result = []
-    for mate in immediate_mates(board):
+    mates = immediate_mates(board)
+    check(deadline)
+    for mate in mates:
         check(deadline)
         board.push_uci(mate["uci"])
         try:
@@ -22,4 +24,5 @@ def immediate(board, deadline):
                 result.append(mate)
         finally:
             board.pop()
+    check(deadline)
     return result

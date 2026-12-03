@@ -3345,6 +3345,38 @@ def _immediate_mate_index_workflow(tmp_path, monkeypatch):
         major_result, _, _ = evaluate_major(
             mate_full[0], major_selected, major_start, major_start + 20
         )
+        # If an empty mate scan crosses the proof deadline, the source-bound
+        # branch remains incomplete instead of becoming a negative result.
+        from types import SimpleNamespace
+
+        import chess_coach.opening_public_major_mate_example as major_example_module
+        import chess_coach.opening_public_mate as mate_collector
+
+        crossed = {"value": False}
+        cutoff = time.monotonic() + 20
+
+        def deadline_clock():
+            return cutoff + 1 if crossed["value"] else cutoff - 1
+
+        def empty_after_deadline(_board):
+            crossed["value"] = True
+            return []
+
+        def deadline_check(deadline):
+            if deadline_clock() >= deadline:
+                raise TimeoutError("fixture proof deadline")
+
+        with mate_cli.context() as major_timeout:
+            major_timeout.setattr(major_example_module, "immediate_mates", empty_after_deadline)
+            major_timeout.setattr(major_example_module, "check", deadline_check)
+            major_timeout.setattr(mate_collector, "time", SimpleNamespace(monotonic=deadline_clock))
+            expired, _, _ = evaluate_major(mate_full[0], major_selected, cutoff - 1, cutoff)
+        assert crossed["value"]
+        assert expired["played"]["interrupted"] is True
+        assert expired["played"]["analyzed"] == 0
+        assert expired["played"]["preparation_incomplete"] == expired["played"]["selected"]
+        assert expired["played"]["example"] is None
+
         major_played = major_result["played"]
         major_other = major_result["alternative"]
         assert major_played["supported"] == 1 and major_played["applicable"] == 1
