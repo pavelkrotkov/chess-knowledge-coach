@@ -1,0 +1,76 @@
+{% extends "base.html" %}
+{% block title %}Integrated opening comparison{% endblock %}
+{% macro counts(value) -%}
+{% for name, number in value.items() %}{% if name not in ("version", "example_available") %}{{ name|replace("_", " ") }}: {{ number }}{% if not loop.last %}; {% endif %}{% endif %}{% endfor %}
+{%- endmacro %}
+{% macro source_example(item) -%}
+<p>{% if item.source %}<a href="{{ item.source }}">Public source</a>, record {{ item.record }}, ply {{ item.ply }}.{% endif %}
+{% if item.recorded_san is defined %}Recorded move {{ item.recorded_san }}.{% endif %}
+{% if item.candidate_san is defined %}Legal candidate {{ item.candidate_san }}.{% endif %}</p>
+{% if item.proof is defined %}{% set proof = item.proof %}
+{% if proof.entry is defined %}<p>Entry {{ proof.entry.san }}: {{ proof.entry.file|default("unknown") }} file; activity {{ proof.entry.get("activity", {}).get("status", "unknown") }}. Alternative {{ proof.alternative.san }}: {{ proof.alternative.file|default("unknown") }} file; activity {{ proof.alternative.get("activity", {}).get("status", "unknown") }}.</p>
+{% elif proof.named is defined %}<p>Origin {{ proof.origin }}: attacker {{ proof.named.attacker }}, pinned piece {{ proof.named.pinned }}, rear piece {{ proof.named.rear }}. The supported contrast is {{ proof.bad.san }} versus {{ proof.good.san }}.</p>
+{% elif proof.type is defined %}<p>Pin {{ proof.type }} involving {{ proof.pinner }}, {{ proof.pinned }} and {{ proof.rear }}.</p>
+{% elif proof.alternatives is defined %}<ul>{% for choice in proof.alternatives %}<li>{{ choice.move.san if choice.move is mapping else choice.san|default("legal choice") }}: {{ choice.result|default(choice.status|default("unknown")) }}{% if choice.promotion is defined %}; promotion {{ choice.promotion }}{% endif %}.</li>{% endfor %}</ul>
+{% elif proof.san is defined %}<p>Local activity {{ proof.san }}{% if proof.gain is defined %}, bounded gain {{ proof.gain }}{% endif %}; other consequences remain unknown.</p>{% endif %}{% endif %}
+{% if item.alternatives is defined %}<ul>{% for choice in item.alternatives %}<li>{{ choice.move.san if choice.move is mapping else choice.san|default("legal choice") }}: {{ choice.result|default(choice.status|default("unknown")) }}.</li>{% endfor %}</ul>{% endif %}
+{% if item.recorded_line is defined %}<p>The supplied recorded mating line has {{ item.recorded_line.plies }} plies; its complete line is in the source detail.</p>{% endif %}
+{% if item.certificate is defined %}{% set fact = item.certificate %}
+{% if fact.kind == "stationary_resource" %}<p>{{ fact.root }} changes the shelter and uncovers a stationary checker. The bounded local material consequence is conditional; overall safety and compensation remain unknown.</p>
+{% elif fact.kind == "immediate_mate_contrast" %}<p>{{ fact.recorded.san }} allowed an immediate mate; {{ fact.alternative.san }} had no immediate mating reply in the completed check. After {{ fact.conditional_check.san }}, the legal king replies include {{ fact.conditional_check.king_replies|join(", ") }}.</p>
+{% elif fact.defense_san is defined %}<p>Supported capture {{ fact.defense_san }}, with conditional alternative {{ fact.anchor_san }} and threat {{ fact.threat_san }}; subsequent play remains unknown.</p>
+{% elif fact.defense is defined %}<p>Recorded defense {{ fact.defense.san|default("unavailable") }}: {{ fact.outcome|default("bounded observation") }}. Other threats and later play remain unknown.</p>{% endif %}{% endif %}
+{% if item.observer is defined %}<p>Observation: {{ item.observer.outcome|default("unknown") }}, origin {{ item.observer.origin|default("unknown") }}.</p>{% endif %}
+{%- endmacro %}
+{% block content %}
+<h1>Integrated opening comparison</h1>
+<p>Both branches refer to the same selected position. Independent public games and owned choices have different denominators; their counts do not measure personal ability or imply a ranking.</p>
+<h2>Owned choice observations</h2>
+{% if result.owned.status == "prepared" %}
+<p>Prepared {{ result.owned.prepared_at }}. {{ result.owned.scope }}. <a href="{{ url_for('style_views.prepared') }}">Read the source decisions and complete owned projection</a>.</p>
+{% for name, dimension in result.owned.dimensions.items() %}
+<section><h3>{{ name|replace("_", " ") }}</h3>
+<p>Eligible opportunities {{ dimension.opportunities }} across {{ dimension.games }} games; ambiguous {{ dimension.ambiguous }}; no contrast {{ dimension.no_contrast }}; sufficient sample {{ dimension.sufficient }}. Choices: {{ counts(dimension.choices) }}.</p>
+<p>Direction: {{ dimension.direction if dimension.direction is not none else "unavailable" }}.
+{% if dimension.trend %}Earlier game-start group: {{ counts(dimension.trend.earlier.choices) }}. Later group: {{ counts(dimension.trend.later.choices) }}.{% else %}Trend unavailable.{% endif %}
+Outcomes describe recorded game context, not skill or causation.</p>
+<details><summary>Context and recorded outcomes</summary>
+{% for choice, outcome in result.owned.outcome_context[name].items() %}<p>{{ choice }}: {{ outcome.games }} distinct games; {{ counts(outcome.outcomes) }}.</p>{% else %}<p>No comparable outcome context.</p>{% endfor %}
+<ul>{% for context in dimension.strata %}<li>{{ context.field }}: {{ context.value }} — {{ context.opportunities }} opportunities in {{ context.games }} games; choices {{ counts(context.choices) }}; ambiguous {{ context.ambiguous }}; no contrast {{ context.no_contrast }}; sufficient {{ context.sufficient }}.</li>{% else %}<li>No comparable choices.</li>{% endfor %}</ul></details>
+</section>
+{% endfor %}
+{% else %}<p>Owned projection is unavailable or not source-current.</p>{% endif %}
+<h2>Observed public branches</h2>
+{% for label, branch in (("Played", result.public.played), ("Candidate", result.public.candidate)) %}
+<section><h3>{{ label }}</h3>{% if branch %}
+<p>Nominal control {{ branch.control }}; matched independent games {{ branch.matched_candidates }}; selected {{ branch.games }}; excluded {{ branch.excluded_context }}; context unknown {{ branch.unknown_context }}. <a href="{{ branch.source }}">Public source archive</a>; <a href="{{ branch.license_url }}">{{ branch.license }}</a>.</p>
+<details><summary>Center and named structures</summary>
+<p>Center events in the bounded source window: {{ counts(branch.center) }}.</p>
+<p>Named-structure coverage: {{ branch.extended.games }} games; {{ branch.extended.no_supported_match }} without a supported match; {{ branch.extended.window_cutoffs }} cutoffs, {{ branch.extended.frontier_windows }} frontier-limited and {{ branch.extended.ended_windows }} ended.</p>
+<ul>{% for family in branch.extended.families %}<li>{{ family.family }}, {{ family.color }}: {{ family.count }} games, {{ family.later_only }} later only.</li>{% else %}<li>No supported named-structure match in selected games.</li>{% endfor %}</ul></details>
+<details><summary>Queen states and legal check responses</summary>
+<p>Queen-state observation: {{ counts(branch.queens) }}.</p>
+<p>Check-response observation: {{ counts(branch.check_responses) }}. Legal response classes can overlap and do not establish overall safety.</p></details>
+{% else %}<p>Source summary unavailable.</p>{% endif %}</section>
+{% endfor %}
+<h2>Prepared family evidence</h2>
+<p>Counts may overlap; unavailable or unvisited evidence is not an absence claim. Detail links retain each original bounded proof and its source attribution. Owned-to-public compatibility is not inferred.</p>
+{% for row in result.families %}
+<section><h3>{{ row.family|replace("_", " ") }} — {{ row.window }}</h3>
+{% if row.status == "prepared" %}
+{% for label, branch in (("Played", row.played), ("Candidate", row.candidate)) %}
+<h4>{{ label }}</h4>
+<p>{{ branch.status|default("prepared") }}{% if branch.eligible is defined %}; eligible {{ branch.eligible }}{% endif %}{% if branch.selected is defined %}; selected {{ branch.selected }}{% endif %}{% if branch.supported is defined %}; supported {{ branch.supported }}{% endif %}{% if branch.preparation_incomplete is defined %}; incomplete {{ branch.preparation_incomplete }}{% endif %}.</p>
+{% if branch.observations is defined %}<details><summary>Bounded native observations</summary>{% for item in branch.observations %}<p>Source record {{ item.record }}, ply {{ item.ply }}: {% if item.observation is defined %}{{ item.observation.outcome|default("unknown") }} — {{ item.observation.reason|default("bounded observation") }}{% else %}unknown{% endif %}; qualified {{ item.qualified|default("unknown") }}.</p>{% endfor %}</details>{% endif %}
+{% for example in branch.examples %}<details><summary>Source-linked bounded example, ply {{ example.ply }}</summary>
+{% if example.source %}<p><a href="{{ example.source }}">Public source</a>, record {{ example.record }}.</p>{% endif %}
+{{ source_example(example) }}</details>{% endfor %}
+{% if branch.origins is defined %}{% for origin, part in branch.origins.items() %}<details><summary>{{ origin|replace("_", " ") }} origin</summary><p>Supported {{ part.supported|default("unknown") }}; incomplete {{ part.incomplete|default(part.preparation_incomplete|default("unknown")) }}.</p>{% for item in part.examples %}{{ source_example(item) }}{% endfor %}</details>{% endfor %}{% endif %}
+{% if branch.contexts is defined %}{% for context in branch.contexts.values() %}<details><summary>Shared forcing-response context</summary>
+<p>{% if context.source %}<a href="{{ context.source }}">Public source</a>, record {{ context.record }}, ply {{ context.ply }}.{% endif %} Target {{ context.target|default("unknown") }}; selected {{ context.selected }}, unvisited {{ context.unvisited }}. Categories can overlap in this same game and position.</p>
+<ul>{% for option in context.rows %}<li>{{ option.san }}: mate {{ option.mate.status }} ({{ option.mate.reason }}), protection {{ option.protection.status }} ({{ option.protection.reason }}), guard {{ option.guard.status }} ({{ option.guard.reason }}).</li>{% endfor %}</ul></details>{% endfor %}{% endif %}
+{% endfor %}
+<p><a href="{{ url_for('opening_profiles.show', game_id=game_id, position_id=position_id, reference='recent', alternative=alternative, proof_kind=('fork' if row.family == 'capture' else row.family), fork_window=row.window) }}">Read source and bounded detail</a>.</p>
+{% else %}<p>Unavailable or unverified for this selection and window.</p>{% endif %}</section>
+{% endfor %}
+{% endblock %}

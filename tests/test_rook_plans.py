@@ -328,6 +328,14 @@ def _public_rook_index_workflow(tmp_path, monkeypatch):
             proof = witness["proof"]
             assert proof["entry"]["uci"] == expected[0]
             assert proof["entry"]["file"] == "half-open"
+            from chess_coach.opening_integrated_example import example as compact_example
+
+            compact = compact_example(witness)
+            assert compact["proof"]["entry"]["rook_square"] == proof["entry"]["rook_square"]
+            assert compact["proof"]["entry"]["file"] == "half-open"
+            assert compact["proof"]["entry"]["enemy_half"] == proof["entry"]["enemy_half"]
+            assert compact["proof"]["entry"]["activity"]["status"] == "supported"
+            assert compact["proof"]["entry"]["captures"] == proof["entry"]["captures"]
             assert proof["alternative"]["uci"] == ("c3a3" if expected[0] == "c3c5" else "c6a6")
             assert any(
                 move["uci"] == expected[1] and move["gain"] > 0

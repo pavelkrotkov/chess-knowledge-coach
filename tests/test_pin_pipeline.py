@@ -586,6 +586,15 @@ def _public_pin_prevention_workflow(tmp_path, monkeypatch):
             assert value["proof"]["named"]["pinned"] == "f6"
             assert value["proof"]["named"]["rear"] == "d8"
             assert value["recorded_is_bad"] and not value["recorded_is_good"]
+            from chess_coach.opening_integrated_example import example as compact_example
+
+            compact = compact_example(value)
+            assert compact["proof"]["origin"] == "existing"
+            assert compact["proof"]["named"]["attacker"] == "g5"
+            assert compact["proof"]["named"]["pinned"] == "f6"
+            assert compact["proof"]["named"]["rear"] == "d8"
+            assert compact["proof"]["bad"]["uci"] == "f6e4"
+            assert compact["proof"]["good"]["uci"] == "h6g5"
             assert branch["origins"]["created"]["status"] in {"prepared", "incomplete"}
 
         # A deadline after a genuine independently checked proof retains it.

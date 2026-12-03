@@ -4031,6 +4031,10 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
             str(resource_game(history, f"Resource {number}", f"Peer {number}"))
             for number, history in enumerate(resource_histories)
         )
+        # The repeated record is collapsed; the distinct faster-control record is excluded.
+        skewed = game(histories[0], "Skewed reference", "Skewed peer")
+        skewed.headers["TimeControl"] = "60+0"
+        public.extend((public[0], str(skewed)))
         noise = base64.b64encode(random.Random(801).randbytes(1_400_000)).decode()
         compressed = subprocess.run(
             ["/usr/bin/zstd", "-q", "-c"],
@@ -4055,8 +4059,9 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
 
         with httpx.Client(transport=httpx.MockTransport(response)) as client:
             acquire(root, "learner", client=client)
-        assert build_recent(root, "learner")["accepted"] == 6
-        assert build_history(root, "learner")["accepted"] == 6
+        recent_result = build_recent(root, "learner")
+        assert recent_result["accepted"] == 7 and recent_result["duplicates"] >= 1
+        assert build_history(root, "learner")["accepted"] == 7
         patch.setenv("CHESS_DB", str(db_path))
         patch.setenv("CHESS_SUBJECT", "learner")
         args = [
@@ -4374,6 +4379,109 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
             )
             assert partial["unvisited"] == 0 and partial["entered"]
 
+        from chess_coach.style_projection import prepare as prepare_owned_projection
+
+        owned_projection = prepare_owned_projection(root, "learner")
+        assert len(owned_projection["profile"]["dimensions"]) == 19
+        integrated_args = [
+            "opening-profile",
+            "--project-root",
+            str(root),
+            "--game-id",
+            str(game_id),
+            "--position-id",
+            str(position_id),
+            "--alternative",
+            "a2a3",
+            "--reference",
+            "recent",
+            "--integrated",
+        ]
+        patch.setattr(sys, "argv", integrated_args)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            cli.main()
+        integrated = json.loads(output.getvalue())
+        assert integrated["version"] == "integrated-opening-profile-v1"
+        assert integrated["owned"]["status"] == "prepared"
+        assert integrated["owned"]["dimensions"] == owned_projection["profile"]["dimensions"]
+        assert integrated["owned"]["dimensions"]["protect_guard"]["direction"] is None
+        assert integrated["owned"]["dimensions"]["protect_guard"]["trend"] is None
+        assert integrated["decision"]["played"] == "f2f3"
+        assert integrated["decision"]["candidate"] == "a2a3"
+        assert integrated["public"]["played"]["matched_candidates"] == 2
+        assert integrated["public"]["played"]["excluded_context"] >= 1
+        assert integrated["public"]["candidate"]["matched_candidates"] == 2
+        assert integrated["decision"]["history_fingerprint"]
+        rows = {(row["family"], row["window"]): row for row in integrated["families"]}
+        assert len(rows) == 49
+        for family in ("mate_defense", "king_shelter"):
+            selected_family = rows[family, "initial"]
+            assert selected_family["status"] == "prepared"
+            assert selected_family["played"]["example_available"]
+            assert selected_family["candidate"]["example_available"]
+            assert selected_family["played"]["selected"] == 2
+            assert selected_family["candidate"]["selected"] == 2
+        mate_example = rows["mate_defense", "initial"]["played"]["examples"][0]
+        assert mate_example["observer"]["origin"] in {"newly_allowed", "anchored_preexisting"}
+        assert mate_example["recorded_verdict"]["reason"] == "opponent_immediate_checkmate"
+        shelter_example = rows["king_shelter", "initial"]["played"]["examples"][0]
+        assert shelter_example["certificate"]["kind"] == "immediate_mate_contrast"
+        assert (
+            shelter_example["certificate"]["recorded"]["reason"] == "opponent_immediate_checkmate"
+        )
+        assert shelter_example["source"] and shelter_example["ply"]
+        assert rows["king_shelter", "continuation"]["status"] == "unavailable"
+        assert rows["pawn_endgame", "terminal"]["status"] == "unavailable"
+        assert len(output.getvalue().encode()) <= 131072
+        assert '"pgn":' not in output.getvalue() and '"fen":' not in output.getvalue()
+        assert "synthetic peer" not in output.getvalue()
+
+        # Both independently replayed branches transpose after four plies; they remain
+        # distinct source histories and contribute at most once per branch game.
+        transposed = []
+        for history in resource_histories:
+            board = chess.Board()
+            for san in history.split()[:4]:
+                board.push_san(san)
+            transposed.append(board)
+        assert transposed[0].fen() == transposed[1].fen()
+        assert tuple(transposed[0].move_stack) != tuple(transposed[1].move_stack)
+        resource_integrated_args = [
+            "opening-profile",
+            "--project-root",
+            str(root),
+            "--game-id",
+            str(resource_id),
+            "--position-id",
+            str(resource_position),
+            "--alternative",
+            "g2g3",
+            "--reference",
+            "recent",
+            "--integrated",
+        ]
+        patch.setattr(sys, "argv", resource_integrated_args)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            cli.main()
+        integrated_resource = json.loads(output.getvalue())
+        resource_rows = {
+            (row["family"], row["window"]): row for row in integrated_resource["families"]
+        }
+        selected_resource = resource_rows["king_shelter", "initial"]
+        assert selected_resource["played"]["example_available"]
+        assert selected_resource["candidate"]["example_available"]
+        assert (
+            selected_resource["played"]["selected"]
+            == selected_resource["candidate"]["selected"]
+            == 1
+        )
+        assert (
+            resources["branches"]["played"]["example"]["full_history_sha256"]
+            != (resources["branches"]["alternative"]["example"]["full_history_sha256"])
+        )
+
         def forbidden(*_args, **_kwargs):
             pytest.fail("proof, engine, or provider on private read")
 
@@ -4385,6 +4493,8 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
             read.setattr("chess_coach.opening_public_shelter_resource.verify", forbidden)
             read.setattr("chess_coach.opening_public_shelter_mate.observe", forbidden)
             read.setattr("chess_coach.opening_public_shelter_mate_verify.judge", forbidden)
+            read.setattr("chess_coach.opening_public_proof_evaluate.evaluate", forbidden)
+            read.setattr("chess_coach.style_report.style_report", forbidden)
             read.setattr(chess.engine.SimpleEngine, "popen_uci", forbidden)
             read.setattr(httpx.Client, "send", forbidden)
             read.setattr(mastery, "update_mastery", forbidden)
@@ -4418,6 +4528,34 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
                 json.loads(output.getvalue())["public_preparation"]["branches"]
                 == resources["branches"]
             )
+            read.setattr(sys, "argv", integrated_args)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                cli.main()
+            assert json.loads(output.getvalue()) == integrated
+
+            # A late serialization boundary cannot return an otherwise valid aggregate.
+            import chess_coach.opening_integrated_cli as integrated_cli
+            import chess_coach.opening_integrated_public_session as integrated_session
+
+            original_render = integrated_cli._render
+
+            def render_then_expire(value):
+                text = original_render(value)
+
+                def expired(_deadline):
+                    raise TimeoutError("synthetic post-render expiry")
+
+                late.setattr(integrated_session, "check", expired)
+                return text
+
+            with read.context() as late:
+                late.setattr(integrated_cli, "_render", render_then_expire)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), pytest.raises(SystemExit):
+                    cli.main()
+                assert output.getvalue() == ""
+            read.setattr(sys, "argv", integrated_args)
             app = create_app(
                 db_path=db_path,
                 project_root=root,
@@ -4458,8 +4596,54 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
             assert (
                 b"stationary checking piece" in page.data and b"overall compensation" in page.data
             )
+            integrated_page = client.get(
+                route,
+                base_url="https://coach.invalid",
+                query_string={
+                    "reference": "recent",
+                    "alternative": "a2a3",
+                    "comparison": "integrated",
+                },
+                headers={"Tailscale-User-Login": "fixture"},
+            )
+            assert integrated_page.status_code == 200
+            assert "no-store" in integrated_page.headers["Cache-Control"]
+            assert b"Integrated opening comparison" in integrated_page.data
+            assert (
+                b"mate defense" in integrated_page.data and b"king shelter" in integrated_page.data
+            )
+            assert len(integrated_page.data) <= 131072
+            assert b"eligible opportunities" in integrated_page.data.lower()
+            assert b"Center and named structures" in integrated_page.data
+            assert b"Queen states and legal check responses" in integrated_page.data
+            assert b"/style-choices/prepared" in integrated_page.data
+            assert b"history_sha256" not in integrated_page.data
+            assert b"synthetic peer" not in integrated_page.data
             prefix_path = planning / PREFIX_NAME
             original = prefix_path.read_bytes()
+
+            # Change only this invented source prefix after encoding; final checks refuse it.
+            def render_then_change_prefix(value):
+                text = original_render(value)
+                prefix_path.chmod(0o600)
+                with prefix_path.open("r+b") as stream:
+                    stream.write(bytes([original[0] ^ 1]))
+                return text
+
+            try:
+                with read.context() as racing:
+                    racing.setattr(integrated_cli, "_render", render_then_change_prefix)
+                    read.setattr(sys, "argv", integrated_args)
+                    output = io.StringIO()
+                    with contextlib.redirect_stdout(output), pytest.raises(SystemExit):
+                        cli.main()
+                    assert output.getvalue() == ""
+            finally:
+                prefix_path.chmod(0o600)
+                with prefix_path.open("r+b") as stream:
+                    stream.write(original[:1])
+                prefix_path.chmod(0o400)
+
             prefix_path.chmod(0o600)
             try:
                 with prefix_path.open("r+b") as stream:
@@ -4476,6 +4660,17 @@ def _mate_defense_index_workflow(tmp_path, monkeypatch):
                 )
                 assert stale.status_code == 200
                 assert b"No current immediate-mate defense preparation" in stale.data
+                stale_integrated = client.get(
+                    route,
+                    base_url="https://coach.invalid",
+                    query_string={
+                        "reference": "recent",
+                        "alternative": "a2a3",
+                        "comparison": "integrated",
+                    },
+                    headers={"Tailscale-User-Login": "fixture"},
+                )
+                assert stale_integrated.status_code == 503
                 assert (
                     report(
                         root,
@@ -4801,6 +4996,21 @@ def _forcing_response_index_workflow(tmp_path, monkeypatch):
                         == "opponent_immediate_checkmate"
                     )
                     assert len(roots) <= 9 and proof["origin"] == "unknown"
+                    from chess_coach.opening_integrated_forcing import contexts as compact_contexts
+
+                    compact = compact_contexts(branch)
+                    linked = compact["contexts"][compact["example"]]
+                    assert linked["source"] == value["source"] and linked["ply"] == value["ply"]
+                    assert linked["history_hash"] == value["history_hash"]
+                    assert linked["origin"] == proof["origin"]
+                    assert "matrix" not in linked
+                    assert {row["uci"] for row in linked["rows"]} == set(roots)
+                    safe_row = next(
+                        row for row in linked["rows"] if row["uci"] == proof["safe_uci"]
+                    )
+                    assert safe_row["san"] == roots[proof["safe_uci"]]["san"]
+                    assert safe_row["mate"]["reason"] == "no_immediate_checkmate_reply"
+                    assert safe_row["protection"]["reason"] == "no_profitable_immediate_capture"
                     candidates = (0, 2, 3) if label == "played" else (1, 4)
                     originals = [
                         game(histories[index], "Reference", "Peer")[0] for index in candidates
@@ -6256,6 +6466,16 @@ def _opening_fit_route(monkeypatch, tmp_path):
                 assert fork["example"]["kind"] == "material"
                 assert fork["example"]["proof"]["minimum_gain"] == 3
                 assert fork["example"]["proof"]["branches"]
+                from chess_coach.opening_integrated_branch import branch_row as integrated_branch
+
+                projected_fork = integrated_branch(combined["branches"]["played"], "fork", "played")
+                assert projected_fork["material"] == fork["material"]
+                assert projected_fork["examples"][0]["candidate_san"] == "Qh5+"
+                assert (
+                    projected_fork["examples"][0]["proof"]["targets"]
+                    == fork["example"]["proof"]["targets"]
+                )
+                assert "branches" not in projected_fork["examples"][0]["proof"]
                 assert fork["incomplete"] and (fork["root_limit"] or fork["proof_limit"])
                 assert fork["roots"] <= 64 * fork["selected"] and fork["proofs"] <= 8
                 assert combined["branches"]["alternative"]["example"]
@@ -8372,6 +8592,17 @@ def _pawn_endgame_index_workflow(tmp_path, monkeypatch):
             assert choices["e2e1n"]["result"] == "worsens"
             assert choices["e2e1q"]["promotion"] == choices["e2e1n"]["promotion"] == "supported"
             assert example["nodes_used"] <= 6000
+            from chess_coach.opening_integrated_example import example as compact_example
+
+            compact = compact_example(example)
+            compact_choices = {
+                item["move"]["uci"]: item for item in compact["proof"]["alternatives"]
+            }
+            assert compact["side_to_move"] == example["side_to_move"]
+            assert compact_choices["e2e1q"]["result"] == "preserves"
+            assert compact_choices["e2e1n"]["result"] == "worsens"
+            assert compact_choices["e2e1n"]["status"] == choices["e2e1n"]["status"]
+            assert "promotion_proof" not in compact_choices["e2e1n"]
 
         def forbidden(*_args, **_kwargs):
             raise AssertionError("proof, engine, provider, or learning on private read")
@@ -8514,6 +8745,36 @@ def _prepared_style_projection_workflow(source_path, tmp_path, monkeypatch, caps
     assert prepared["profile"]["dimensions"]["protect_guard"]["direction"] is None
     assert prepared["profile"]["dimensions"]["protect_guard"]["trend"] is None
     assert prepared["scope"].startswith("source-current bounded observation")
+
+    # An independently copied database can change after the projection is captured.
+    # The original fixture and its hash are not restored or rewritten by this control.
+    import time
+
+    from chess_coach.opening_integrated_database import database as bound_database
+    from chess_coach.opening_integrated_projection import projection as integrated_projection
+
+    race_root = tmp_path / "projection-race"
+    race_data = race_root / ".runtime" / "data"
+    race_planning = race_root / ".runtime" / "planning"
+    race_data.mkdir(parents=True, mode=0o700)
+    race_planning.mkdir(mode=0o700)
+    race_path = race_data / "isolated.sqlite"
+    with sqlite3.connect(path) as original, sqlite3.connect(race_path) as copied:
+        original.backup(copied)
+    with monkeypatch.context() as isolated:
+        isolated.setenv("CHESS_DB", str(race_path))
+        projection.prepare(race_root, LEARNER)
+        with (
+            bound_database(race_root, LEARNER) as (_public_db, opened),
+            integrated_projection(
+                race_root, LEARNER, race_path, time.monotonic() + 12, opened
+            ) as captured,
+        ):
+            assert captured.value is not None
+            with sqlite3.connect(race_path) as writer:
+                writer.execute("UPDATE games SET result='1-0' WHERE id=1")
+            with pytest.raises(ValueError, match="projection"):
+                captured.confirm()
 
     def forbidden(*_args, **_kwargs):
         raise AssertionError("report, proof, engine, provider or learning on prepared read")

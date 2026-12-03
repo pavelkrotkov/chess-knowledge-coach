@@ -1,11 +1,14 @@
 """Show ordered public geometry samples for one current owned decision."""
 
+import time
+
 from flask import Blueprint, abort, current_app, render_template, request
 
 from .opening_decision import inspect
 from .opening_explore_comparison import comparison
 from .opening_profile_source import deadline as profile_deadline
 from .opening_profile_source import profile
+from .opening_profile_web_options import options as _reference_options
 from .opening_public_proof_read import lookup as prepared_proof
 from .opening_public_skewer_prevention_output import page as checked_page
 from .web_db import database
@@ -22,51 +25,13 @@ def _alternative(items, selected):
     return alternative
 
 
-def _reference_options():
-    reference = request.args.get("reference", "broadcast")
-    fork_window = request.args.get("fork_window", "initial")
-    proof_kind = request.args.get("proof_kind", "fork")
-    if (
-        reference not in {"broadcast", "recent"}
-        or fork_window not in {"initial", "continuation", "terminal"}
-        or (fork_window == "terminal") != (proof_kind == "pawn_endgame")
-        or proof_kind
-        not in {
-            "fork",
-            "prevention",
-            "protection",
-            "capture_pv",
-            "defense_pv",
-            "mate",
-            "mate_defense",
-            "forcing_response",
-            "pin",
-            "pin_prevention",
-            "pawn_activity",
-            "pawn_endgame",
-            "rook_file",
-            "major_mate",
-            "short_mate",
-            "back_rank",
-            "created_backrank",
-            "anchored_backrank",
-            "skewer",
-            "skewer_prevention",
-            "king_shelter",
-            "double_mate",
-            "discovery_mate",
-            "discovery_material_prevention",
-            "discovery_mate_prevention",
-            "discovery_material",
-            "discovery_opportunity",
-        }
-    ):
-        abort(400)
-    return reference, fork_window, proof_kind
-
-
 @opening_profiles.get("/repertoire/games/<int:game_id>/openings/<int:position_id>/profile")
 def show(game_id: int, position_id: int):
+    if request.args.get("comparison") == "integrated":
+        deadline = time.monotonic() + 12
+        from .opening_integrated_web import show as integrated_show
+
+        return integrated_show(game_id, position_id, deadline=deadline)
     db = database()
     version = db.connection.execute("PRAGMA data_version").fetchone()[0]
     selected = request.args.get("alternative")

@@ -1,14 +1,17 @@
 """Report a private opening profile without initializing the database."""
 
 import os
+import time
 
 from .opening_profile_cli_args import parse as parse_arguments
-from .opening_profile_cli_report import preparation, prepare_public, report
+from .opening_profile_cli_modes import read_mode
+from .opening_profile_cli_report import prepare_public
 from .opening_public_proof_window import validate_window
-from .opening_public_skewer_prevention_cli_output import output, read
+from .opening_public_skewer_prevention_cli_output import output
 
 
 def main():
+    started = time.monotonic()
     args = parse_arguments()
     try:
         validate_window(args.proof_kind, args.fork_window)
@@ -59,14 +62,8 @@ def main():
                     )
                 },
             )
-        elif args.recommendation_course:
-            from .opening_recommendation_cli import report as recommendation
-
-            value = recommendation(*arguments)
-        elif args.preparation:
-            value = preparation(*arguments)
         else:
-            value, rendered = read(report, arguments, args)
+            value, rendered = read_mode(args, arguments, started)
         encoded = output(value, args.proof_kind, rendered)
     except Exception:
         raise SystemExit("Opening profile unavailable.") from None
