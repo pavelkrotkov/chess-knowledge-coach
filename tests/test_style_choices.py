@@ -468,6 +468,7 @@ def test_profile_uses_owned_current_deep_results_and_private_browser(tmp_path, m
         assert b"These lines show conditional continuations." in page.data
         assert b"Insufficient data for a direction" in page.data
         assert b"control diagnostic" in page.data
+    _prepared_style_projection_workflow(path, tmp_path, monkeypatch, capsys)
 
 
 def test_duplicate_imports_do_not_count_as_independent_games(monkeypatch, tmp_path):
@@ -7830,3 +7831,438 @@ def _pawn_endgame_index_workflow(tmp_path, monkeypatch):
                     stream.write(original[:1])
                 prefix_path.chmod(0o400)
         assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
+
+
+def _prepared_style_projection_workflow(source_path, tmp_path, monkeypatch, capsys):
+    """Prepare and privately read the actual owned-style projection."""
+    import hashlib
+    import sqlite3
+
+    import httpx
+    import pytest
+
+    import chess_coach.mastery as mastery
+    import chess_coach.material_witness as material_witness
+    import chess_coach.objective_worker as objective_worker
+    import chess_coach.ops_style_projection as projection_cli
+    import chess_coach.style_projection as projection
+    import chess_coach.style_projection_budget as projection_budget
+    import chess_coach.style_projection_capture as projection_capture
+    import chess_coach.style_projection_read as projection_read
+    import chess_coach.style_protection_proof as protection
+    import chess_coach.style_report as report_module
+    import chess_coach.web_style as web_style
+    from chess_coach.deep_selection_source import learner_key
+    from chess_coach.opening_profile_cli_db import private_database
+
+    root = tmp_path / "prepared-owned-style"
+    planning = root / ".runtime" / "planning"
+    data = root / ".runtime" / "data"
+    planning.mkdir(parents=True, mode=0o700)
+    data.mkdir(mode=0o700)
+    path = data / "synthetic.sqlite"
+    with sqlite3.connect(source_path) as original, sqlite3.connect(path) as copied:
+        original.backup(copied)
+    monkeypatch.setenv("CHESS_DB", str(path))
+    monkeypatch.delenv("CHESS_SCHEMA_COMPAT", raising=False)
+    from chess_coach.opening_classification import classify_game
+    from chess_coach.openings import import_rows
+
+    fixture_db = Database(path)
+    import_rows(
+        fixture_db,
+        [{"eco": "C20", "name": "Invented opening", "moves": "e4 e5 Nf3"}],
+        version="fixture-v1",
+        source_url="https://example.invalid/opening",
+    )
+    classify_game(fixture_db, 1, version="fixture-v1", source_url="https://example.invalid/opening")
+    fixture_db.close()
+
+    # A second invented game begins stale; swapping which single candidate is current
+    # keeps candidate and uncertainty counts unchanged but changes membership.
+    with sqlite3.connect(path) as writer:
+        writer.execute(
+            """INSERT INTO games(source,source_id,pgn,event,site,date,round,white,black,result,
+            time_control,white_elo,black_elo,variant,termination)
+            SELECT 'fixture-copy','second',pgn,event,site,date,round,white,black,result,
+            time_control,white_elo,black_elo,variant,termination FROM games WHERE id=1"""
+        )
+        second = writer.execute("SELECT max(id) FROM games").fetchone()[0]
+    with private_database(root, LEARNER) as db:
+        expected = style_report(db, LEARNER, max_games=10)
+    assert len(expected["dimensions"]) == 19
+    position = expected["observations"][0]["position_id"]
+
+    args = ["style-projection", "--project-root", str(root), "--learner", LEARNER]
+    monkeypatch.setattr(sys, "argv", [*args, "--prepare"])
+    projection_cli.main()
+    prepared = json.loads(capsys.readouterr().out)
+    assert prepared["profile"]["dimensions"] == expected["dimensions"]
+    assert prepared["profile"]["coverage"] == expected["coverage"]
+    assert prepared["profile"]["dimensions"]["protect_guard"]["direction"] is None
+    assert prepared["profile"]["dimensions"]["protect_guard"]["trend"] is None
+    assert prepared["scope"].startswith("source-current bounded observation")
+
+    def forbidden(*_args, **_kwargs):
+        raise AssertionError("report, proof, engine, provider or learning on prepared read")
+
+    with monkeypatch.context() as read:
+        read.setattr(report_module, "style_report", forbidden)
+        read.setattr(web_style, "style_report", forbidden)
+        read.setattr(objective_worker, "process", forbidden)
+        read.setattr(material_witness, "verified_witness", forbidden)
+        read.setattr(protection, "proof", forbidden)
+        read.setattr(chess.engine.SimpleEngine, "popen_uci", forbidden)
+        read.setattr(httpx.Client, "send", forbidden)
+        read.setattr(mastery, "update_mastery", forbidden)
+        read.setattr(sys, "argv", args)
+        projection_cli.main()
+        shown = json.loads(capsys.readouterr().out)
+        assert shown == prepared
+        assert projection.read(root, "different-subject") is None
+        before_get = hashlib.sha256(path.read_bytes()).hexdigest()
+        app = create_app(
+            db_path=path,
+            project_root=root,
+            subject=LEARNER,
+            actor="fixture",
+            corpus="test",
+            login="login",
+            origin="https://coach.invalid",
+        )
+        client = app.test_client()
+        assert (
+            client.get("/style-choices/prepared", base_url="https://coach.invalid").status_code
+            == 403
+        )
+        page = client.get(
+            "/style-choices/prepared",
+            base_url="https://coach.invalid",
+            headers={"Tailscale-User-Login": "login"},
+        )
+        assert page.status_code == 200 and b"Prepared choice profile" in page.data
+        assert b"Source decisions" in page.data
+        assert len(page.data) <= 131072
+        assert hashlib.sha256(path.read_bytes()).hexdigest() == before_get
+
+        with read.context() as changed_version:
+            changed_version.setattr(projection_read, "VERSION", "future-projection-contract")
+            assert projection.read(root, LEARNER) is None
+
+        # A source change after slot lookup is caught before the response is returned.
+        old_latest = projection_read.latest
+
+        def changing_latest(*arguments, **options):
+            value = old_latest(*arguments, **options)
+            with sqlite3.connect(path) as writer:
+                writer.execute("UPDATE games SET result='1-0' WHERE id=1")
+            return value
+
+        with read.context() as racing:
+            racing.setattr(projection_read, "latest", changing_latest)
+            assert projection.read(root, LEARNER) is None
+        with sqlite3.connect(path) as writer:
+            writer.execute("UPDATE games SET result='*' WHERE id=1")
+        assert projection.read(root, LEARNER) == prepared
+
+        # Same candidate/unknown counts but different selected game IDs.
+        with sqlite3.connect(path) as writer:
+            original = writer.execute(
+                "SELECT version,status,started_at,white_identity,black_identity "
+                "FROM style_game_times WHERE game_id=1"
+            ).fetchone()
+            stale = writer.execute(
+                "SELECT version,status,started_at,white_identity,black_identity "
+                "FROM style_game_times WHERE game_id=?",
+                (second,),
+            ).fetchone()
+            writer.execute(
+                "UPDATE style_game_times SET version=?,status=?,started_at=?,white_identity=?,"
+                "black_identity=? WHERE game_id=1",
+                stale,
+            )
+            writer.execute(
+                "UPDATE style_game_times SET version=?,status=?,started_at=?,white_identity=?,"
+                "black_identity=? WHERE game_id=?",
+                (*original, second),
+            )
+        assert projection.read(root, LEARNER) is None
+        with sqlite3.connect(path) as writer:
+            writer.execute(
+                "UPDATE style_game_times SET version=?,status=?,started_at=?,white_identity=?,"
+                "black_identity=? WHERE game_id=1",
+                original,
+            )
+            writer.execute(
+                "UPDATE style_game_times SET version=?,status=?,started_at=?,white_identity=?,"
+                "black_identity=? WHERE game_id=?",
+                (*stale, second),
+            )
+        assert projection.read(root, LEARNER) == prepared
+
+        # A result and a position clock are each inputs even with identical game IDs.
+        for statement, inverse in (
+            (
+                "UPDATE games SET result='1/2-1/2' WHERE id=1",
+                "UPDATE games SET result=? WHERE id=1",
+            ),
+            (
+                "UPDATE positions SET clock_seconds=17 WHERE id=?",
+                "UPDATE positions SET clock_seconds=? WHERE id=?",
+            ),
+        ):
+            with sqlite3.connect(path) as writer:
+                if "games" in statement:
+                    old = writer.execute("SELECT result FROM games WHERE id=1").fetchone()[0]
+                    writer.execute(statement)
+                    restore = (old,)
+                else:
+                    old = writer.execute(
+                        "SELECT clock_seconds FROM positions WHERE id=?", (position,)
+                    ).fetchone()[0]
+                    writer.execute(statement, (position,))
+                    restore = (old, position)
+            assert projection.read(root, LEARNER) is None
+            with sqlite3.connect(path) as writer:
+                writer.execute(inverse, restore)
+            assert projection.read(root, LEARNER) == prepared
+
+        # The original game text is bound even when the selected game ID is unchanged.
+        with sqlite3.connect(path) as writer:
+            original_pgn = writer.execute("SELECT pgn FROM games WHERE id=1").fetchone()[0]
+            original_time = writer.execute(
+                "SELECT version,status,started_at,white_identity,black_identity "
+                "FROM style_game_times WHERE game_id=1"
+            ).fetchone()
+            writer.execute("UPDATE games SET pgn=? WHERE id=1", (original_pgn + " ",))
+        assert projection.read(root, LEARNER) is None
+        with sqlite3.connect(path) as writer:
+            writer.execute("UPDATE games SET pgn=? WHERE id=1", (original_pgn,))
+            writer.execute(
+                "UPDATE style_game_times SET version=?,status=?,started_at=?,white_identity=?,"
+                "black_identity=? WHERE game_id=1",
+                original_time,
+            )
+        assert projection.read(root, LEARNER) == prepared
+
+        with sqlite3.connect(path) as writer:
+            node, old_name = writer.execute(
+                "SELECT id,name FROM opening_nodes ORDER BY id LIMIT 1"
+            ).fetchone()
+            writer.execute(
+                "UPDATE opening_nodes SET name=? WHERE id=?", (old_name + " changed", node)
+            )
+        assert projection.read(root, LEARNER) is None
+        with sqlite3.connect(path) as writer:
+            writer.execute("UPDATE opening_nodes SET name=? WHERE id=?", (old_name, node))
+        assert projection.read(root, LEARNER) == prepared
+
+        # Current deep configuration, latest attempt and selected-pointer absence matter.
+        mutations = (
+            ("deep_analysis_jobs", "config_json"),
+            ("deep_analysis_attempts", "detail"),
+        )
+        for table, column in mutations:
+            with sqlite3.connect(path) as writer:
+                row_id, old = writer.execute(
+                    f"SELECT id,{column} FROM {table} ORDER BY id DESC LIMIT 1"
+                ).fetchone()
+                writer.execute(f"UPDATE {table} SET {column}=? WHERE id=?", (old + " ", row_id))
+            assert projection.read(root, LEARNER) is None
+            with sqlite3.connect(path) as writer:
+                writer.execute(f"UPDATE {table} SET {column}=? WHERE id=?", (old, row_id))
+            assert projection.read(root, LEARNER) == prepared
+
+        with sqlite3.connect(path) as writer:
+            current = writer.execute(
+                "SELECT game_id,learner_key,selection_id FROM deep_selection_current "
+                "WHERE game_id=1"
+            ).fetchone()
+            writer.execute("DELETE FROM deep_selection_current WHERE game_id=1")
+        assert projection.read(root, LEARNER) is None
+        with sqlite3.connect(path) as writer:
+            writer.execute(
+                "INSERT INTO deep_selection_current(game_id,learner_key,selection_id) "
+                "VALUES(?,?,?)",
+                current,
+            )
+        assert projection.read(root, LEARNER) == prepared
+
+        # The SQLite length ceiling rejects the oversized record before Python can use it.
+        with sqlite3.connect(path) as writer:
+            job, old_config = writer.execute(
+                "SELECT id,config_json FROM deep_analysis_jobs ORDER BY id DESC LIMIT 1"
+            ).fetchone()
+            writer.execute(
+                "UPDATE deep_analysis_jobs SET config_json=? WHERE id=?",
+                ('{"padding":"' + "x" * 1048576 + '"}', job),
+            )
+        assert projection.read(root, LEARNER) is None
+        with sqlite3.connect(path) as writer:
+            writer.execute(
+                "UPDATE deep_analysis_jobs SET config_json=? WHERE id=?", (old_config, job)
+            )
+        assert projection.read(root, LEARNER) == prepared
+
+        with read.context() as tiny:
+            tiny.setattr(projection_budget, "MAX_ROWS", 1)
+            assert projection.read(root, LEARNER) is None
+        with read.context() as tiny_bytes:
+            tiny_bytes.setattr(projection_budget, "TOTAL_BYTES", 64)
+            assert projection.read(root, LEARNER) is None
+        with read.context() as expired:
+            from types import SimpleNamespace
+
+            expired.setattr(projection_budget, "time", SimpleNamespace(monotonic=lambda: 10**12))
+            assert projection.read(root, LEARNER) is None
+
+    # An oversized encoded result must not publish a partial immutable slot.
+    original_project = projection_capture.project
+
+    def oversized(report):
+        result = original_project(report)
+        result["sample_note"] += "x" * 131072
+        return result
+
+    slots = set(planning.glob("style-choice-projection-*.json"))
+    with monkeypatch.context() as too_large:
+        too_large.setattr(projection_capture, "project", oversized)
+        with pytest.raises(ValueError):
+            projection.prepare(root, LEARNER)
+    assert set(planning.glob("style-choice-projection-*.json")) == slots
+
+    # A newly available material source and a later review invalidate separate bindings.
+    from chess_coach.learner_identity import normalize_identity
+    from chess_coach.material_policy import MAPPER
+
+    with sqlite3.connect(path) as writer:
+        row = writer.execute(
+            """INSERT INTO mapping_runs(producer,position_id,subject,operation,scope_key,
+            mapper_version,input_json,input_hash,output_hash,created_at,status)
+            VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                MAPPER,
+                position,
+                normalize_identity(LEARNER),
+                "prevent",
+                "material-v1",
+                "1.0.0",
+                "{}",
+                "a" * 64,
+                "b" * 64,
+                "2026-01-01T00:00:00Z",
+                "active",
+            ),
+        )
+        mapping = row.lastrowid
+        row = writer.execute(
+            """INSERT INTO evidence_mappings(position_id,skill,operation,outcome,confidence,
+            subject,mapping_run_id) VALUES(?,?,?,?,?,?,?)""",
+            (
+                position,
+                "hanging_piece",
+                "prevent",
+                "success",
+                0.8,
+                normalize_identity(LEARNER),
+                mapping,
+            ),
+        )
+        evidence = row.lastrowid
+    assert projection.read(root, LEARNER) is None
+    with_source = projection.prepare(root, LEARNER)
+    assert projection.read(root, LEARNER) == with_source
+    with sqlite3.connect(path) as writer:
+        writer.execute(
+            """INSERT INTO evidence_review_events(evidence_id,decision,actor,rationale,reviewed_at)
+            VALUES(?,?,?,?,?)""",
+            (evidence, "accept", "fixture", None, "2026-01-02T00:00:00Z"),
+        )
+    assert projection.read(root, LEARNER) is None
+    reviewed = projection.prepare(root, LEARNER)
+    assert projection.read(root, LEARNER) == reviewed
+
+    # A pending slot older than the newest 100 cycles is still in the exact aggregate.
+    with sqlite3.connect(path) as writer:
+        first_sequence = writer.execute(
+            "SELECT COALESCE(MAX(sequence),-1)+1 FROM style_schedule_cycles WHERE learner_key=?",
+            (learner_key(LEARNER),),
+        ).fetchone()[0]
+        cycle_ids = []
+        for sequence in range(first_sequence, first_sequence + 102):
+            row = writer.execute(
+                "INSERT INTO style_schedule_cycles(learner_key,sequence,coverage_json) VALUES(?,?,?)",
+                (learner_key(LEARNER), sequence, "{}"),
+            )
+            cycle_ids.append(row.lastrowid)
+        row = writer.execute(
+            """INSERT INTO style_schedule_slots(cycle_id,kind,game_id,position_id,status,detail)
+            VALUES(?,?,?,?,?,?)""",
+            (cycle_ids[0], "target", 1, position, "ready", "fixture"),
+        )
+        old_slot = row.lastrowid
+    assert projection.read(root, LEARNER) is None
+    scheduled = projection.prepare(root, LEARNER)
+    assert projection.read(root, LEARNER) == scheduled
+    with sqlite3.connect(path) as writer:
+        writer.execute("UPDATE style_schedule_slots SET status='complete' WHERE id=?", (old_slot,))
+    assert projection.read(root, LEARNER) is None
+    refreshed = projection.prepare(root, LEARNER)
+    assert projection.read(root, LEARNER) == refreshed
+
+    # A previously absent current-slot request and its attempt are distinct edges.
+    fake_engine = root / "fixture-engine"
+    fake_engine.write_text("invented executable input\n")
+    fake_engine.chmod(0o700)
+    with sqlite3.connect(path) as writer:
+        row = writer.execute(
+            """INSERT INTO style_schedule_slots(cycle_id,kind,game_id,position_id,status,detail)
+            VALUES(?,?,?,?,?,?)""",
+            (cycle_ids[-1], "control", 1, position, "ready", "fixture"),
+        )
+        slot = row.lastrowid
+    assert projection.read(root, LEARNER) is None
+    with_slot = projection.prepare(root, LEARNER)
+    assert projection.read(root, LEARNER) == with_slot
+    with sqlite3.connect(path) as writer:
+        row = writer.execute(
+            """INSERT INTO purpose_analysis_requests(game_id,position_id,learner_key,purpose,
+            policy_version,source_fingerprint,config_json,request_fingerprint,status)
+            VALUES(?,?,?,?,?,?,?,?,?)""",
+            (
+                1,
+                position,
+                learner_key(LEARNER),
+                "candidate-comparison",
+                "candidate-comparison-v1",
+                "c" * 64,
+                json.dumps({"engine_path": str(fake_engine)}),
+                "d" * 64,
+                "pending",
+            ),
+        )
+        request_id = row.lastrowid
+        writer.execute(
+            "UPDATE style_schedule_slots SET request_id=? WHERE id=?", (request_id, slot)
+        )
+    assert projection.read(root, LEARNER) is None
+    with_request = projection.prepare(root, LEARNER)
+    assert projection.read(root, LEARNER) == with_request
+    fake_engine.write_text("changed invented input\n")
+    assert projection.read(root, LEARNER) is None
+    engine_refreshed = projection.prepare(root, LEARNER)
+    assert projection.read(root, LEARNER) == engine_refreshed
+    with sqlite3.connect(path) as writer:
+        writer.execute(
+            """INSERT INTO purpose_analysis_attempts(request_id,attempt_number,status,detail,result_json)
+            VALUES(?,?,?,?,?)""",
+            (request_id, 1, "interrupted", "fixture", "{}"),
+        )
+    assert projection.read(root, LEARNER) is None
+
+    # Schema changes are not silently accepted under the earlier binding.
+    after_attempt = projection.prepare(root, LEARNER)
+    assert projection.read(root, LEARNER) == after_attempt
+    with sqlite3.connect(path) as writer:
+        writer.execute("CREATE TABLE fixture_schema_change(id INTEGER PRIMARY KEY)")
+    assert projection.read(root, LEARNER) is None

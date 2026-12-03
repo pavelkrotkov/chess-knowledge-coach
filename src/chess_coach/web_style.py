@@ -19,3 +19,10 @@ def style():
     except ValueError:
         report = None
     return render_template("style_choices.html", report=report)
+
+
+@style_views.get("/style-choices/prepared")
+def prepared():
+    from .style_projection_web import show
+
+    return show()
