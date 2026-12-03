@@ -29,6 +29,7 @@ def main():
                 capture_pv=args.prepare_public == "capture_pv",
                 defense_pv=args.prepare_public == "defense_pv",
                 mate=args.proof_kind == "mate",
+                mate_defense=args.proof_kind == "mate_defense",
                 short_mate=args.proof_kind == "short_mate",
                 back_rank=args.proof_kind == "back_rank",
                 skewer=args.proof_kind == "skewer",

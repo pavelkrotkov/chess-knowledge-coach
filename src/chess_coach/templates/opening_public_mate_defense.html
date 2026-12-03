@@ -1,0 +1,17 @@
+<h3>Immediate-mate defenses</h3>
+<p>These independently checked public examples concern the named immediate-mate reply only. A move with no immediate mating reply in the checked replies is not proof of overall safety or a learner mistake.</p>
+{% if prepared and prepared.mate_defense_policy is defined %}
+<p>Up to {{ prepared.mate_defense_policy.positions }} plies and {{ prepared.mate_defense_policy.games_per_branch }} games per branch were selected. Source prefix coverage is bounded.</p>
+{% for label, branch in (("Played", prepared.branches.played), ("Alternative", prepared.branches.alternative)) %}
+<section><h4>{{ label }} branch</h4>
+{% if branch.eligible is none %}<p>Matching context or preparation is unavailable; coverage is unknown.</p>{% else %}
+<p>Eligible {{ branch.eligible }}; selected {{ branch.selected }}; analyzed {{ branch.analyzed }}; proved applicable {{ branch.applicable }}; applicability unknown {{ branch.applicability_unknown }}; supported {{ branch.supported }}; unsupported {{ branch.unsupported }}; censored {{ branch.censored }}; preparation incomplete {{ branch.preparation_incomplete }}; unfinished {{ branch.unfinished_games }}. Counts may overlap; unvisited positions remain unknown.</p>
+{% for value in branch.examples %}
+<p><a href="{{ value.source }}">Public defense example</a>, ply {{ value.ply }}: {{ value.recorded_san }}; {{ value.observer.origin|replace("_", " ") }} named mate {{ value.witness.san }} ({{ value.witness.uci }}), after {{ value.witness.root }}. Newly allowed concerns this named move, not the absence of all prior threats.</p>
+<p>Recorded response: {{ value.recorded_verdict.reason|replace("_", " ") }}. Covered replies: {{ value.recorded_verdict.legal_replies|default([])|join(", ") }}.</p>
+{% for item in value.alternatives %}<p>{{ item.san }}: {{ item.reason|replace("_", " ") }}{% if item.legal_replies is defined %}; replies {{ item.legal_replies|join(", ") }}{% endif %}.</p>{% endfor %}
+<p>Original history SHA-256: {{ value.history_sha256 }}; full history SHA-256: {{ value.full_history_sha256 }}.{% if value.interrupted %} Later verification was interrupted.{% endif %}</p>
+{% else %}<p>No worked example in the completed checks; unavailable and unvisited work remains unknown.</p>{% endfor %}
+{% endif %}</section>{% endfor %}
+<p>Observer {{ prepared.mate_defense_policy.observer }} and judge {{ prepared.mate_defense_policy.judge }}; limits {{ prepared.mate_defense_policy.observer_node_limit }}/{{ prepared.mate_defense_policy.observer_reply_limit }} and {{ prepared.mate_defense_policy.judge_node_limit }}/{{ prepared.mate_defense_policy.judge_reply_limit }}. <a href="{{ prepared.reference.source_archive }}">Source archive</a>, <a href="{{ prepared.reference.license_url }}">{{ prepared.reference.license }}</a>; index SHA-256 {{ prepared.mate_defense_policy.index_sha256 }}.</p>
+{% else %}<p>No current immediate-mate defense preparation is available for this pair and window; coverage is unknown.</p>{% endif %}

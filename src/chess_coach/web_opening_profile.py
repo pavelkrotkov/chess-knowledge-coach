@@ -36,6 +36,7 @@ def _reference_options():
             "capture_pv",
             "defense_pv",
             "mate",
+            "mate_defense",
             "pin",
             "pawn_activity",
             "rook_file",

@@ -49,7 +49,7 @@ def example(db, row, binding, source, moves, rows, ply, board, recorded, observe
     }
     _attribution(db, row[0], row[2], binding, value)
     for item in observed["alternatives"]:
-        if not _eligible(item, recorded, anchored="anchored_backrank" in binding["policy"]):
+        if not _eligible(item, recorded, anchored="created_backrank" not in binding["policy"]):
             continue
         try:
             verdict = _judge(board, board.parse_uci(item["move"]["uci"]), start, deadline)

@@ -1505,6 +1505,7 @@ def test_duplicate_imports_do_not_count_as_independent_games(monkeypatch, tmp_pa
     _back_rank_index_workflow(tmp_path, monkeypatch)
     _short_mate_index_workflow(tmp_path, monkeypatch)
     _immediate_mate_index_workflow(tmp_path, monkeypatch)
+    _mate_defense_index_workflow(tmp_path, monkeypatch)
     _opening_fit_route(monkeypatch, tmp_path)
 
 
@@ -3618,6 +3619,276 @@ def _immediate_mate_index_workflow(tmp_path, monkeypatch):
             )
         assert hashlib.sha256(mate_db_path.read_bytes()).hexdigest() == mate_db_hash
         print("synthetic indexed immediate mate: both branches and unavailable window")
+
+
+def _mate_defense_index_workflow(tmp_path, monkeypatch):
+    """Prepare and read both origins from fixed, separate public histories."""
+    import base64
+    import contextlib
+    import hashlib
+    import random
+    import subprocess
+    import time
+
+    import httpx
+    import pytest
+
+    import chess_coach.mastery as mastery
+    import chess_coach.objective_worker as objective_worker
+    import chess_coach.opening_public_created_backrank_example as verifier
+    import chess_coach.opening_public_mate_defense_scan as defense_game
+    import chess_coach.ops_opening_profile as cli
+    from chess_coach.fact_fingerprint import canonical, digest
+    from chess_coach.objective_short_history import history_hash
+    from chess_coach.opening_classification import classify_game
+    from chess_coach.opening_full_history_build import build as build_history
+    from chess_coach.opening_profile_cli_report import report
+    from chess_coach.opening_recent_acquire import acquire
+    from chess_coach.opening_recent_index import build as build_recent
+    from chess_coach.opening_recent_source import PREFIX_BYTES, PREFIX_NAME
+    from chess_coach.opening_snapshot import SOURCE, VERSION, import_snapshot
+
+    histories = (
+        "f3 e5 a3 a6 g3 b6 g4 Qh4#",
+        "f3 Nc6 g4 e5 h3 a6 a3 Qh4#",
+        "a3 e5 f3 a6 g3 b6 g4 Qh4#",
+        "a3 Nc6 f3 a6 g4 e5 h3 h6 b3 Qh4#",
+    )
+
+    def game(text, white, black):
+        board = chess.Board()
+        for san in text.split():
+            board.push_san(san)
+        assert board.is_checkmate()
+        value = chess.pgn.Game.from_board(board)
+        value.headers.update(
+            Event="Rated Blitz game",
+            White=white,
+            Black=black,
+            Result="0-1",
+            Date="2026.10.01",
+            UTCDate="2026.10.01",
+            UTCTime="12:06:00",
+            TimeControl="600+0",
+            WhiteElo="1700",
+            BlackElo="1650",
+        )
+        return value
+
+    expired = defense_game.scan(
+        None,
+        None,
+        None,
+        None,
+        [],
+        [],
+        [(1, chess.Board(), chess.Move.from_uci("e2e4"))],
+        False,
+        time.monotonic() - 2,
+        time.monotonic() - 1,
+    )
+    assert expired["analyzed"] == expired["nominated"] == 0
+    assert expired["positions_unvisited"] == 1 and expired["preparation_incomplete"] == 1
+
+    root = tmp_path / "public-mate-defense"
+    planning, data = root / ".runtime" / "planning", root / ".runtime" / "data"
+    planning.mkdir(parents=True, mode=0o700)
+    data.mkdir(mode=0o700)
+    db_path = data / "synthetic.sqlite"
+    with monkeypatch.context() as patch:
+        patch.delenv("CHESS_SCHEMA_COMPAT", raising=False)
+        db = Database(db_path)
+        db.initialize()
+        import_snapshot(db)
+        ingest_pgn(db, str(game(histories[0], "learner", "synthetic peer")))
+        game_id = db.connection.execute("SELECT max(id) FROM games").fetchone()[0]
+        position_id = db.connection.execute(
+            "SELECT id FROM positions WHERE game_id=? AND ply=1", (game_id,)
+        ).fetchone()[0]
+        classify_game(db, game_id, version=VERSION, source_url=SOURCE)
+        db.close()
+        before = hashlib.sha256(db_path.read_bytes()).hexdigest()
+        public = [
+            str(game(history, f"Reference {number}", f"Peer {number}"))
+            for number, history in enumerate(histories)
+        ]
+        noise = base64.b64encode(random.Random(801).randbytes(1_400_000)).decode()
+        compressed = subprocess.run(
+            ["/usr/bin/zstd", "-q", "-c"],
+            input=("\n\n".join(public) + "\n\n{" + noise).encode(),
+            stdout=subprocess.PIPE,
+            check=True,
+        ).stdout
+        assert len(compressed) > PREFIX_BYTES
+        prefix = compressed[:PREFIX_BYTES]
+
+        def response(request):
+            return httpx.Response(
+                206,
+                headers={
+                    "Content-Range": f"bytes 0-{PREFIX_BYTES - 1}/{PREFIX_BYTES * 2}",
+                    "Content-Length": str(PREFIX_BYTES),
+                    "ETag": '"synthetic-mate-defense"',
+                },
+                content=prefix,
+                request=request,
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(response)) as client:
+            acquire(root, "learner", client=client)
+        assert build_recent(root, "learner")["accepted"] == 4
+        assert build_history(root, "learner")["accepted"] == 4
+        patch.setenv("CHESS_DB", str(db_path))
+        patch.setenv("CHESS_SUBJECT", "learner")
+        args = [
+            "opening-profile",
+            "--project-root",
+            str(root),
+            "--game-id",
+            str(game_id),
+            "--position-id",
+            str(position_id),
+            "--alternative",
+            "a2a3",
+            "--reference",
+            "recent",
+            "--proof-kind",
+            "mate_defense",
+        ]
+        assert (
+            report(
+                root, "learner", game_id, position_id, "a2a3", "recent", proof_kind="mate_defense"
+            )["public_preparation"]
+            is None
+        )
+        patch.setattr(sys, "argv", [*args, "--prepare-public"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            cli.main()
+        prepared = json.loads(output.getvalue())
+        assert prepared["version"] == "public-opening-immediate-mate-defense-v1"
+        assert prepared["reference"]["license"] == "CC0-1.0"
+        assert prepared["reference"]["source_sha256"] == hashlib.sha256(prefix).hexdigest()
+        for label, indexes in (("played", (0, 1)), ("alternative", (2, 3))):
+            branch = prepared["branches"][label]
+            assert branch["eligible"] == branch["selected"] == 2
+            assert branch["status"] in {"prepared", "incomplete"}
+            assert {value["observer"]["origin"] for value in branch["examples"]} == {
+                "newly_allowed",
+                "anchored_preexisting",
+            }
+            for value in branch["examples"]:
+                origin = value["observer"]["origin"]
+                source_index = indexes[0 if origin == "newly_allowed" else 1]
+                expected = game(histories[source_index], "Reference", "Peer")
+                moves = [move.uci() for move in expected.mainline_moves()]
+                board = chess.Board()
+                for uci in moves[: value["ply"] - 1]:
+                    board.push_uci(uci)
+                assert board.ep_square is None
+                assert value["history_hash"] == history_hash(board)
+                assert value["full_history_sha256"] == digest(canonical(moves))
+                assert value["recorded_uci"] == moves[value["ply"] - 1]
+                if origin == "anchored_preexisting":
+                    anchor = value["observer"]["anchors"][0]
+                    move = board.parse_uci(anchor["alternative"]["uci"])
+                    assert move.uci() != value["recorded_uci"]
+                    assert not board.is_capture(move) and not board.gives_check(move)
+                    assert not move.promotion
+                    anchored = board.copy(stack=True)
+                    anchored.push(move)
+                    anchored.push_uci(value["witness"]["uci"])
+                    assert anchored.is_checkmate()
+                board.push_uci(value["recorded_uci"])
+                board.push_uci(value["witness"]["uci"])
+                assert board.is_checkmate()
+                assert value["witness"]["uci"] == "d8h4"
+                assert value["recorded_verdict"]["reason"] == "opponent_immediate_checkmate"
+                assert any(
+                    item["move"] == "e2e3" and item["reason"] == "no_immediate_checkmate_reply"
+                    for item in value["alternatives"]
+                )
+                assert value["history_sha256"] and value["full_history_sha256"]
+                assert value["source_identity"] and value["record_hash"]
+
+        def forbidden(*_args, **_kwargs):
+            pytest.fail("proof, engine, or provider on private read")
+
+        with patch.context() as read:
+            read.setattr(defense_game, "observe", forbidden)
+            read.setattr(verifier, "judge", forbidden)
+            read.setattr(chess.engine.SimpleEngine, "popen_uci", forbidden)
+            read.setattr(httpx.Client, "send", forbidden)
+            read.setattr(mastery, "update_mastery", forbidden)
+            read.setattr(objective_worker, "process", forbidden)
+            shown = report(
+                root, "learner", game_id, position_id, "a2a3", "recent", proof_kind="mate_defense"
+            )["public_preparation"]
+            assert shown["branches"] == prepared["branches"]
+            read.setattr(sys, "argv", args)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                cli.main()
+            assert json.loads(output.getvalue())["public_preparation"] == shown
+            app = create_app(
+                db_path=db_path,
+                project_root=root,
+                subject="learner",
+                actor="fixture",
+                corpus="test",
+                login="fixture",
+                origin="https://coach.invalid",
+            )
+            route = f"/repertoire/games/{game_id}/openings/{position_id}/profile"
+            client = app.test_client()
+            assert client.get(route, base_url="https://coach.invalid").status_code == 403
+            page = client.get(
+                route,
+                base_url="https://coach.invalid",
+                query_string={
+                    "reference": "recent",
+                    "alternative": "a2a3",
+                    "proof_kind": "mate_defense",
+                },
+                headers={"Tailscale-User-Login": "fixture"},
+            )
+            assert page.status_code == 200
+            assert "no-store" in page.headers["Cache-Control"]
+            assert b"newly allowed" in page.data and b"anchored preexisting" in page.data
+            prefix_path = planning / PREFIX_NAME
+            original = prefix_path.read_bytes()
+            prefix_path.chmod(0o600)
+            try:
+                with prefix_path.open("r+b") as stream:
+                    stream.write(bytes([original[0] ^ 1]))
+                stale = client.get(
+                    route,
+                    base_url="https://coach.invalid",
+                    query_string={
+                        "reference": "recent",
+                        "alternative": "a2a3",
+                        "proof_kind": "mate_defense",
+                    },
+                    headers={"Tailscale-User-Login": "fixture"},
+                )
+                assert stale.status_code == 200
+                assert b"No current immediate-mate defense preparation" in stale.data
+            finally:
+                with prefix_path.open("r+b") as stream:
+                    stream.write(original[:1])
+                prefix_path.chmod(0o400)
+            missing = report(
+                root,
+                "learner",
+                game_id,
+                position_id,
+                "a2a3",
+                "recent",
+                fork_window="continuation",
+                proof_kind="mate_defense",
+            )
+            assert missing["public_preparation"] is None
+        assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
 
 
 def _opening_fit_route(monkeypatch, tmp_path):

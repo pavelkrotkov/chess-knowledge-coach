@@ -253,3 +253,11 @@ def normalize(
     if window not in {"initial", "continuation"}:
         raise ValueError("invalid fork window")
     return kind
+
+
+def mate_defense(kind, selected, window):
+    if not selected:
+        return kind
+    if kind != "capture" or window not in {"initial", "continuation"}:
+        raise ValueError("invalid mate defense selection")
+    return "mate_defense"

@@ -21,6 +21,7 @@ def parse():
             "capture_pv",
             "defense_pv",
             "mate",
+            "mate_defense",
             "pin",
             "pawn_activity",
             "rook_file",

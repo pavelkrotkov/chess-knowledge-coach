@@ -51,6 +51,7 @@ def lookup(
             return None
         if proof_kind in {
             "mate",
+            "mate_defense",
             "pin",
             "pawn_activity",
             "rook_file",

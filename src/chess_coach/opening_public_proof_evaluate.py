@@ -7,6 +7,7 @@ from .opening_public_double_mate import evaluate as double_mate_evaluate
 from .opening_public_fork_later import branches as later_branches
 from .opening_public_major_mate import evaluate as major_mate_evaluate
 from .opening_public_mate import evaluate as mate_evaluate
+from .opening_public_mate_defense import evaluate as mate_defense_evaluate
 from .opening_public_pawn_activity import evaluate as pawn_activity_evaluate
 from .opening_public_pin import evaluate as pin_evaluate
 from .opening_public_prevention import evaluate as prevention_evaluate
@@ -31,6 +32,7 @@ def evaluate(index, base, identity, full, start, deadline):
         ("anchored_backrank", created_backrank_evaluate),
         ("short_mate", short_mate_evaluate),
         ("mate", mate_evaluate),
+        ("mate_defense", mate_defense_evaluate),
         ("major_mate", major_mate_evaluate),
         ("pin", pin_evaluate),
         ("pawn_activity", pawn_activity_evaluate),

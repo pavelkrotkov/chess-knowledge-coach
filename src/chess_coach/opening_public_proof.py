@@ -8,6 +8,7 @@ from .opening_public_capture_pv_session import prepare_selected as prepare_captu
 from .opening_public_proof_current import confirm
 from .opening_public_proof_files import publish
 from .opening_public_proof_read import view
+from .opening_public_proof_request import mate_defense as select_mate_defense
 from .opening_public_proof_request import normalize
 from .opening_public_proof_source import PROOF_SECONDS, SECONDS, binding
 from .opening_public_proof_window import evaluate, select
@@ -47,6 +48,7 @@ def prepare(
     pawn_activity=False,
     major_mate=False,
     rook_file=False,
+    mate_defense=False,
 ):
     kind = normalize(
         forks,
@@ -55,7 +57,7 @@ def prepare(
         capture_pv,
         defense_pv,
         mate,
-        fork_window,
+        "initial" if mate_defense else fork_window,
         short_mate=short_mate,
         back_rank=back_rank,
         skewer=skewer,
@@ -69,6 +71,7 @@ def prepare(
         major_mate=major_mate,
         rook_file=rook_file,
     )
+    kind = select_mate_defense(kind, mate_defense, fork_window)
     pv_mode = kind in {"capture_pv", "defense_pv"}
     start = time.monotonic()
     deadline = start + SECONDS

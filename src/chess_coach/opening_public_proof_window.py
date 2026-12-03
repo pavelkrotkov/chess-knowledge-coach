@@ -8,6 +8,7 @@ from .opening_public_discovery_material_policy import policy as discovery_materi
 from .opening_public_double_mate_policy import policy as double_mate_policy
 from .opening_public_fork_later import bound as full_bound
 from .opening_public_major_mate_policy import policy as major_mate_policy
+from .opening_public_mate_defense import policy as mate_defense_policy
 from .opening_public_mate_policy import policy as mate_policy
 from .opening_public_pawn_policy import policy as pawn_activity_policy
 from .opening_public_pin_policy import policy as pin_policy
@@ -26,6 +27,7 @@ def choose(base, full, kind, window):
     return {
         "prevention": prevention,
         "mate": mate_policy,
+        "mate_defense": mate_defense_policy,
         "major_mate": major_mate_policy,
         "pin": pin_policy,
         "pawn_activity": pawn_activity_policy,
