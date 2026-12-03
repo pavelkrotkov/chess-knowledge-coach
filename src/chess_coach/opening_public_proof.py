@@ -5,14 +5,12 @@ import time
 from .fact_fingerprint import canonical, digest
 from .opening_public_capture_pv_current import verify as verify_capture_pv
 from .opening_public_capture_pv_session import prepare_selected as prepare_capture_pv
-from .opening_public_discovery_mate_policy import select as select_discovery_mate
-from .opening_public_forcing_policy import select as select_forcing_response
 from .opening_public_proof_current import confirm
 from .opening_public_proof_files import publish
 from .opening_public_proof_read import view
-from .opening_public_proof_request import mate_defense as select_mate_defense
 from .opening_public_proof_request import normalize
 from .opening_public_proof_source import PROOF_SECONDS, SECONDS, binding
+from .opening_public_proof_specialized import select as select_specialized
 from .opening_public_proof_window import evaluate, select
 from .opening_queue_binding import ENGINE
 from .opening_queue_files import MAX_BYTES
@@ -54,6 +52,7 @@ def prepare(
     mate_defense=False,
     forcing_response=False,
     discovery_mate=False,
+    pin_prevention=False,
 ):
     kind = normalize(
         forks,
@@ -62,7 +61,9 @@ def prepare(
         capture_pv,
         defense_pv,
         mate,
-        "initial" if mate_defense or forcing_response or discovery_mate else fork_window,
+        "initial"
+        if mate_defense or forcing_response or discovery_mate or pin_prevention
+        else fork_window,
         short_mate=short_mate,
         back_rank=back_rank,
         skewer=skewer,
@@ -77,9 +78,14 @@ def prepare(
         rook_file=rook_file,
         pawn_endgame=pawn_endgame,
     )
-    kind = select_mate_defense(kind, mate_defense, fork_window)
-    kind = select_forcing_response(kind, forcing_response, fork_window)
-    kind = select_discovery_mate(kind, discovery_mate, fork_window)
+    kind = select_specialized(
+        kind,
+        fork_window,
+        mate=mate_defense,
+        forcing=forcing_response,
+        discovery=discovery_mate,
+        pin=pin_prevention,
+    )
     pv_mode = kind in {"capture_pv", "defense_pv"}
     start = time.monotonic()
     deadline = start + SECONDS

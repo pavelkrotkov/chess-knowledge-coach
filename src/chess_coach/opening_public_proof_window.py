@@ -15,6 +15,7 @@ from .opening_public_mate_policy import policy as mate_policy
 from .opening_public_pawn_endgame_policy import policy as pawn_endgame_policy
 from .opening_public_pawn_policy import policy as pawn_activity_policy
 from .opening_public_pin_policy import policy as pin_policy
+from .opening_public_pin_prevent_policy import policy as pin_prevention_policy
 from .opening_public_prevention_policy import prevention
 from .opening_public_proof_evaluate import evaluate as evaluate
 from .opening_public_proof_versions import combined, continuation
@@ -34,6 +35,7 @@ def choose(base, full, kind, window):
         "forcing_response": forcing_response_policy,
         "major_mate": major_mate_policy,
         "pin": pin_policy,
+        "pin_prevention": pin_prevention_policy,
         "pawn_activity": pawn_activity_policy,
         "pawn_endgame": pawn_endgame_policy,
         "rook_file": rook_file_policy,

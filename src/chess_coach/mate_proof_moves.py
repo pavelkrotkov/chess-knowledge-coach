@@ -27,12 +27,17 @@ def move_view(board, move):
     return {"uci": move.uci(), "san": board.san(move)}
 
 
-def immediate_mates(board):
+def immediate_mates(board, *, check=None):
     mates = []
+    tick = check or (lambda: None)
     for move in sorted(board.legal_moves, key=lambda item: item.uci()):
+        tick()
         view = move_view(board, move)
         board.push(move)
-        if board.is_checkmate():
-            mates.append(view)
-        board.pop()
+        try:
+            if board.is_checkmate():
+                mates.append(view)
+        finally:
+            board.pop()
+    tick()
     return mates

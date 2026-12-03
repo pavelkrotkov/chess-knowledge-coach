@@ -7,14 +7,15 @@ from .pin_existing import existing
 from .pin_exposure_geometry import exposed
 
 
-def judge(board, move, named):
-    candidates = existing(board)
+def judge(board, move, named, *, check=None):
+    options = {"check": check} if check is not None else {}
+    candidates = existing(board, **options)
     if len(candidates) != 1 or not _matches(candidates[0], named):
         return "unresolved", "named_existing_pin_unavailable", None
-    defenses = capture_defenses(board, candidates)
+    defenses = capture_defenses(board, candidates, **options)
     if any(item["move"] == move.uci() for item in defenses):
         return "correct", "named_pinner_capture_proved", None
-    loss = exposed(board, move, candidates)
+    loss = exposed(board, move, candidates, **options)
     if loss:
         return "incorrect", "named_pin_exposure_proved", loss
     return "unresolved", "pin_defense_unresolved", None

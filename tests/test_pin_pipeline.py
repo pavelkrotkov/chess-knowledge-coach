@@ -43,6 +43,7 @@ class Engine:
 
 def test_source_review_and_closed_mastery(tmp_path, monkeypatch):
     _public_pin_index_workflow(tmp_path, monkeypatch)
+    _public_pin_prevention_workflow(tmp_path, monkeypatch)
     board = chess.Board("2k5/3r1N2/N1n1B2p/3P4/1R6/8/8/1R1K4 w - - 0 1")
     game = chess.pgn.Game()
     game.setup(board)
@@ -357,6 +358,328 @@ def test_bounded_worker_publishes_relative_prevention_and_browser_explanation(
     successes = [x for x in relative if x["outcome"] == "success"]
     selection = select({"matching": [(x, snapshot) for x in successes]})
     assert selection and not selection["repeated_miss"]
+
+
+def _public_pin_prevention_workflow(tmp_path, monkeypatch):
+    """Check both prevention origins without treating setup as public history."""
+    import base64
+    import contextlib
+    import hashlib
+    import io
+    import json
+    import random
+    import subprocess
+    import time
+
+    import httpx
+    import pytest
+
+    import chess_coach.mastery as mastery
+    import chess_coach.objective_pin_prevent_created as created_judge
+    import chess_coach.objective_worker as objective_worker
+    import chess_coach.opening_public_pin_prevent_created as created_observer
+    import chess_coach.opening_public_pin_prevent_scan as prevention_scan
+    import chess_coach.ops_opening_profile as profile_cli
+    from chess_coach.fact_fingerprint import canonical, digest
+    from chess_coach.objective_pin_prevent_origin import _created
+    from chess_coach.objective_short_history import history_hash
+    from chess_coach.opening_classification import classify_game
+    from chess_coach.opening_full_history_build import build as build_history
+    from chess_coach.opening_profile_cli_report import report
+    from chess_coach.opening_public_pin_prevent_contract import qualify
+    from chess_coach.opening_recent_acquire import acquire
+    from chess_coach.opening_recent_index import build as build_recent
+    from chess_coach.opening_recent_source import PREFIX_BYTES, PREFIX_NAME
+    from chess_coach.opening_snapshot import SOURCE, VERSION, import_snapshot
+    from chess_coach.opening_storage import position_key
+    from chess_coach.pin_scan import scan
+
+    # This is the existing pure created-pin setup, not a public game.
+    setup = chess.Board("4r3/b1p3k1/Bpnppppp/8/8/8/8/7K b - - 0 1")
+    before_fen, before_stack = setup.fen(en_passant="fen"), tuple(setup.move_stack)
+    bad, good = setup.parse_uci("g7h8"), setup.parse_uci("e8h8")
+    after = setup.copy(stack=True)
+    after.push(bad)
+    found = scan(after)
+    threat = next(proof for proof in found["proven"] if proof["move"] == "a6b5")
+    named = _created(setup, threat, bad, good)
+    started = time.monotonic()
+    qualified = qualify(setup, named, bad, good, started, started + 20)
+    assert qualified is not None and qualified["origin"] == "created"
+    assert qualified["bad"]["proof"] == threat and qualified["good"]["uci"] == good.uci()
+
+    # Exercise an unresolved guard with the same real bad-pin witness.
+    guard_calls = {"count": 0}
+
+    def unresolved_guard(*_args, **_kwargs):
+        guard_calls["count"] += 1
+        return False
+
+    def within():
+        if time.monotonic() >= deadline:
+            raise TimeoutError("fixture deadline")
+
+    deadline = time.monotonic() + 20
+    with monkeypatch.context() as unresolved:
+        unresolved.setattr(created_judge, "_safe", unresolved_guard)
+        unresolved.setattr(created_observer, "roots", lambda *_args: [bad, good])
+        candidate, checked, incomplete = created_observer.inspect(
+            setup, bad, time.monotonic(), deadline, within, lambda: None
+        )
+    assert guard_calls["count"] and checked == 2 and candidate is None and incomplete
+    assert setup.fen(en_passant="fen") == before_fen and tuple(setup.move_stack) == before_stack
+    started = time.monotonic()
+    wrong = {**named, "rear": "a8"}
+    assert qualify(setup, wrong, bad, good, started, started + 20) is None
+    unknown = chess.Board(setup.fen().replace(" 0 1", " 7 1"))
+    assert qualify(unknown, named, bad, good, started, started + 20) is None
+    with pytest.raises(TimeoutError):
+        qualify(setup, named, bad, good, time.monotonic() - 2, time.monotonic() - 1)
+
+    histories = (
+        "d4 d5 Nf3 Nf6 h3 e6 Ng1 h6 Bg5 Ne4 Bxd8",
+        "d4 Nf6 Nf3 d5 h3 e6 Ng1 h6 Bg5 Ne4 Bxd8",
+    )
+
+    def game(text, white, black):
+        board = chess.Board()
+        for san in text.split():
+            board.push_san(san)
+        value = chess.pgn.Game.from_board(board)
+        value.headers.update(
+            Event="Rated Blitz game",
+            White=white,
+            Black=black,
+            Result="1-0",
+            Date="2026.10.01",
+            UTCDate="2026.10.01",
+            UTCTime="12:06:00",
+            TimeControl="600+0",
+            WhiteElo="1650",
+            BlackElo="1700",
+        )
+        return board, value
+
+    root = tmp_path / "public-pin-prevention"
+    planning, data = root / ".runtime" / "planning", root / ".runtime" / "data"
+    planning.mkdir(parents=True, mode=0o700)
+    data.mkdir(mode=0o700)
+    db_path = data / "synthetic.sqlite"
+    with monkeypatch.context() as patch:
+        patch.delenv("CHESS_SCHEMA_COMPAT", raising=False)
+        db = Database(db_path)
+        db.initialize()
+        import_snapshot(db)
+        _, owned = game(histories[0], "synthetic peer", "learner")
+        ingest_pgn(db, str(owned))
+        game_id = db.connection.execute("SELECT max(id) FROM games").fetchone()[0]
+        position_id = db.connection.execute(
+            "SELECT id FROM positions WHERE game_id=? AND ply=2", (game_id,)
+        ).fetchone()[0]
+        classify_game(db, game_id, version=VERSION, source_url=SOURCE)
+        db.close()
+        before = hashlib.sha256(db_path.read_bytes()).hexdigest()
+        public = [
+            str(game(line, f"Peer {n}", f"Reference {n}")[1]) for n, line in enumerate(histories)
+        ]
+        noise = base64.b64encode(random.Random(792).randbytes(1_400_000)).decode()
+        compressed = subprocess.run(
+            ["/usr/bin/zstd", "-q", "-c"],
+            input=("\n\n".join(public) + "\n\n{" + noise).encode(),
+            stdout=subprocess.PIPE,
+            check=True,
+        ).stdout
+        assert len(compressed) > PREFIX_BYTES
+        prefix = compressed[:PREFIX_BYTES]
+
+        def response(request):
+            return httpx.Response(
+                206,
+                headers={
+                    "Content-Range": f"bytes 0-{PREFIX_BYTES - 1}/{PREFIX_BYTES * 2}",
+                    "Content-Length": str(PREFIX_BYTES),
+                    "ETag": '"synthetic-pin-prevention"',
+                },
+                content=prefix,
+                request=request,
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(response)) as client:
+            acquire(root, "learner", client=client)
+        assert build_recent(root, "learner")["accepted"] == 2
+        assert build_history(root, "learner")["accepted"] == 2
+        patch.setenv("CHESS_DB", str(db_path))
+        patch.setenv("CHESS_SUBJECT", "learner")
+        args = [
+            "opening-profile",
+            "--project-root",
+            str(root),
+            "--game-id",
+            str(game_id),
+            "--position-id",
+            str(position_id),
+            "--alternative",
+            "g8f6",
+            "--reference",
+            "recent",
+            "--proof-kind",
+            "pin_prevention",
+        ]
+        assert (
+            report(
+                root, "learner", game_id, position_id, "g8f6", "recent", proof_kind="pin_prevention"
+            )["public_preparation"]
+            is None
+        )
+        patch.setattr(sys, "argv", [*args, "--prepare-public"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            profile_cli.main()
+        prepared = json.loads(output.getvalue())
+        assert prepared["version"] == "public-opening-pin-prevention-v1"
+        assert prepared["reference"]["license"] == "CC0-1.0"
+        assert prepared["reference"]["source_sha256"] == hashlib.sha256(prefix).hexdigest()
+        assert prepared["pin_prevention_policy"]["root_limit_per_role"] == 8
+        for label, branch in prepared["branches"].items():
+            assert set(branch["origins"]) == {"existing", "created"}
+            item = branch["origins"]["existing"]
+            assert item["eligible"] == item["selected"] == item["supported"] == 1
+            value = item["example"]
+            original, _ = game(
+                {"played": histories[0], "alternative": histories[1]}[label], "Peer", "Reference"
+            )
+            moves = [move.uci() for move in original.move_stack]
+            board = chess.Board()
+            for uci in moves[: value["ply"] - 1]:
+                board.push_uci(uci)
+            assert value["history_hash"] == history_hash(board)
+            assert value["full_history_sha256"] == digest(canonical(moves))
+            assert value["recorded_uci"] == moves[value["ply"] - 1]
+            assert value["proof"]["bad"]["uci"] == "f6e4"
+            assert value["proof"]["good"]["uci"] == "h6g5"
+            assert value["proof"]["named"]["attacker"] == "g5"
+            assert value["proof"]["named"]["pinned"] == "f6"
+            assert value["proof"]["named"]["rear"] == "d8"
+            assert value["recorded_is_bad"] and not value["recorded_is_good"]
+            assert branch["origins"]["created"]["status"] in {"prepared", "incomplete"}
+
+        # A deadline after a genuine independently checked proof retains it.
+        saved = prepared["branches"]["played"]["origins"]["existing"]["example"]
+        original, _ = game(histories[0], "Peer", "Reference")
+        moves = [move.uci() for move in original.move_stack]
+        replay, rows = chess.Board(), []
+        for ply, uci in enumerate(moves[: saved["ply"] - 1], 1):
+            move = replay.parse_uci(uci)
+            rows.append((ply, position_key(replay), uci, replay.san(move)))
+            replay.push(move)
+        recorded = replay.parse_uci(saved["recorded_uci"])
+        attribution = {key: saved[key] for key in ("source", "record", "record_hash")}
+        original_observer = prevention_scan.existing
+        armed = {"value": False}
+        started = time.monotonic()
+
+        def expire_after_real(*arguments):
+            result = original_observer(*arguments)
+            armed["value"] = result[0] is not None
+            return result
+
+        def within():
+            if armed["value"] or time.monotonic() >= started + 20:
+                raise TimeoutError("fixture deadline after checked proof")
+
+        with patch.context() as interrupted:
+            interrupted.setattr(prevention_scan, "existing", expire_after_real)
+            partial = prevention_scan.scan(
+                attribution,
+                saved["source_identity"],
+                moves,
+                rows,
+                [(saved["ply"], replay, recorded)],
+                False,
+                "existing",
+                started,
+                started + 20,
+                within,
+                lambda: None,
+            )
+        assert armed["value"] and partial["interrupted"]
+        assert partial["preparation_incomplete"] and partial["example"]["proof"] == saved["proof"]
+
+        def forbidden(*_args, **_kwargs):
+            pytest.fail("proof, engine, provider, or learning on private read")
+
+        with patch.context() as read:
+            read.setattr(prevention_scan, "existing", forbidden)
+            read.setattr(prevention_scan, "created", forbidden)
+            read.setattr(chess.engine.SimpleEngine, "popen_uci", forbidden)
+            read.setattr(httpx.Client, "send", forbidden)
+            read.setattr(mastery, "update_mastery", forbidden)
+            read.setattr(objective_worker, "process", forbidden)
+            shown = report(
+                root, "learner", game_id, position_id, "g8f6", "recent", proof_kind="pin_prevention"
+            )["public_preparation"]
+            assert shown["branches"] == prepared["branches"]
+            read.setattr(sys, "argv", args)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                profile_cli.main()
+            assert json.loads(output.getvalue())["public_preparation"] == shown
+            missing = report(
+                root,
+                "learner",
+                game_id,
+                position_id,
+                "g8f6",
+                "recent",
+                proof_kind="pin_prevention",
+                fork_window="continuation",
+            )
+            assert missing["public_preparation"] is None
+            app = create_app(
+                db_path=db_path,
+                project_root=root,
+                subject="learner",
+                actor="fixture",
+                corpus="test",
+                login="fixture",
+                origin="https://coach.invalid",
+            )
+            route = f"/repertoire/games/{game_id}/openings/{position_id}/profile"
+            query = {"reference": "recent", "alternative": "g8f6", "proof_kind": "pin_prevention"}
+            client = app.test_client()
+            assert (
+                client.get(route, base_url="https://coach.invalid", query_string=query).status_code
+                == 403
+            )
+            page = client.get(
+                route,
+                base_url="https://coach.invalid",
+                query_string=query,
+                headers={"Tailscale-User-Login": "fixture"},
+            )
+            assert page.status_code == 200 and "no-store" in page.headers["Cache-Control"]
+            assert page.data.count(b"Public named pin example") == 2
+            prefix_path = planning / PREFIX_NAME
+            saved = prefix_path.read_bytes()
+            prefix_path.chmod(0o600)
+            try:
+                with prefix_path.open("r+b") as stream:
+                    stream.write(bytes([saved[0] ^ 1]))
+                stale = report(
+                    root,
+                    "learner",
+                    game_id,
+                    position_id,
+                    "g8f6",
+                    "recent",
+                    proof_kind="pin_prevention",
+                )
+                assert stale["public_preparation"] is None
+            finally:
+                with prefix_path.open("r+b") as stream:
+                    stream.write(saved[:1])
+                prefix_path.chmod(0o400)
+        assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
 
 
 def _public_pin_index_workflow(tmp_path, monkeypatch):

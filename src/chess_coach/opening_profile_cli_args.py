@@ -26,6 +26,7 @@ def parse():
             "mate_defense",
             "forcing_response",
             "pin",
+            "pin_prevention",
             "pawn_activity",
             "pawn_endgame",
             "rook_file",

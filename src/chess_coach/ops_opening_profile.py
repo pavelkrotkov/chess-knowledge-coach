@@ -46,6 +46,7 @@ def main():
                         "created_backrank",
                         "anchored_backrank",
                         "pin",
+                        "pin_prevention",
                         "pawn_activity",
                         "rook_file",
                         "major_mate",
