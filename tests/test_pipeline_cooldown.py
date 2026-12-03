@@ -224,7 +224,13 @@ def _scheduled_storage_and_capture_scope(db, project, monkeypatch, capsys):
     import subprocess
     from types import SimpleNamespace
 
-    from chess_coach import native_upgrade_capacity, ops_retry, ops_worker, recovery_capacity
+    from chess_coach import (
+        native_upgrade_capacity,
+        ops_retry,
+        ops_worker,
+        recovery_capacity,
+        tactical_course_capacity,
+    )
     from chess_coach.objective_work_scope import require_capture_scope
     from chess_coach.recovery_deadline import Deadline
 
@@ -277,7 +283,13 @@ def _scheduled_storage_and_capture_scope(db, project, monkeypatch, capsys):
         assert pipeline_status(db)["health"]["retry_until"] == retry_until
         assert capsys.readouterr().out.count('"storage_capacity"') == 2
 
-        patch.setattr(ops_worker, "allocated", lambda *_args: 0)
+        assert recovery_capacity.PROJECT_LIMIT == 11 * 1024**3
+        assert ops_worker.PROJECT_LIMIT == tactical_course_capacity.PROJECT_LIMIT
+        assert ops_worker.PROJECT_LIMIT == recovery_capacity.PROJECT_LIMIT
+        assert ops_worker.WORKING_BYTES == 256 * 1024**2
+        assert ops_worker.RESERVE == 64 * 1024**2
+        assert tactical_course_capacity.RESERVE == 8 * 1024**2
+        patch.setattr(ops_worker, "allocated", lambda *_args: 10 * 1024**3 + 1024)
         ops_worker.main()
         ops_retry.main()
         assert calls == ["worker", "retry_open", ("capture", project.resolve())]
