@@ -1,24 +1,14 @@
-"""Validate the identical capture and bounded pawn-recapture witnesses."""
+"""Validate the pawn-recapture witness and independently verify evidence."""
 
+import math
+import time
 from collections.abc import Callable
 
 import chess
 
 from .material_exchange_rules import captures, ordinary_capture
 from .pawn_exchange_history import _safe_board
-from .pawn_exchange_types import _stop
-
-
-def _branch(
-    board: chess.Board, target: int, capture: chess.Move, check: Callable[[], None]
-) -> chess.Board:
-    check()
-    if captures(board, target) != [capture] or not ordinary_capture(board, capture):
-        _stop("capture")
-    result = board.copy(stack=True)
-    result.push(capture)
-    _safe_board(result)
-    return result
+from .pawn_exchange_types import Request, Result, _stop
 
 
 def _recapture(
@@ -43,3 +33,26 @@ def _recapture(
     if captures(final, target):
         _stop("recapture")
     return reply
+
+
+def verify(
+    request: Request,
+    proposed: Result,
+    *,
+    deadline: float,
+    budget: list[int],
+    clock: Callable[[], float] = time.monotonic,
+) -> bool:
+    """Independently rederive the full consequence before accepting evidence."""
+    if type(proposed) is not Result or proposed.status != "supported":
+        return False
+    from .pawn_exchange_contract import assess
+
+    actual = assess(request, deadline=deadline, budget=budget, clock=clock)
+    if actual.status != "supported" or actual != proposed:
+        return False
+    try:
+        now = clock()
+        return math.isfinite(now) and now < deadline
+    except (ValueError, TypeError, OverflowError):
+        return False

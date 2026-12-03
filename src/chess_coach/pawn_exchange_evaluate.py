@@ -13,10 +13,9 @@ from .material_exchange import exchange
 from .material_exchange_rules import MAX_EXCHANGE_NODES, MAX_EXCHANGE_PLIES
 from .pawn_exchange_history import _history, _safe_board
 from .pawn_exchange_identity import _initial
-from .pawn_exchange_roots import _root
+from .pawn_exchange_roots import _branch, _root
 from .pawn_exchange_types import VERSION, Evidence, _stop
-from .pawn_exchange_witness import _branch, _recapture
-from .pawn_structure_geometry import supported_pieces
+from .pawn_exchange_witness import _recapture
 
 
 def _compare(
@@ -46,11 +45,7 @@ def _proof(board, pawn, target, kept, lost, capture, budget, check):
     first, pawn_first = _root(board, kept, pawn, target)
     second, pawn_second = _root(board, lost, pawn, target)
     owner = "white" if board.turn else "black"
-    first_target = {"square": chess.square_name(pawn_first), "color": owner}
-    second_target = {"square": chess.square_name(pawn_second), "color": owner}
-    if target not in supported_pieces(first, first_target) or target in supported_pieces(
-        second, second_target
-    ):
+    if target not in first.attacks(pawn_first) or target in second.attacks(pawn_second):
         _stop("identity")
     first_capture = _branch(first, target, capture, check)
     second_capture = _branch(second, target, capture, check)

@@ -1,7 +1,10 @@
-"""Apply one legal quiet root while retaining tracked piece identities."""
+"""Apply legal quiet roots and their named capture transitions."""
+
+from collections.abc import Callable
 
 import chess
 
+from .material_exchange_rules import captures, ordinary_capture
 from .pawn_exchange_history import _safe_board
 from .pawn_exchange_types import _stop
 
@@ -21,3 +24,15 @@ def _root(board: chess.Board, move: chess.Move, pawn: int, target: int) -> tuple
     ):
         _stop("identity")
     return after, pawn_after
+
+
+def _branch(
+    board: chess.Board, target: int, capture: chess.Move, check: Callable[[], None]
+) -> chess.Board:
+    check()
+    if captures(board, target) != [capture] or not ordinary_capture(board, capture):
+        _stop("capture")
+    result = board.copy(stack=True)
+    result.push(capture)
+    _safe_board(result)
+    return result

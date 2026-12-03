@@ -17,24 +17,11 @@ import math
 import time
 from collections.abc import Callable
 
-import chess
-
 from .material_exchange_rules import MAX_EXCHANGE_NODES
 from .pawn_exchange_evaluate import _proof
+from .pawn_exchange_identity import _inputs
 from .pawn_exchange_types import Request, Result, _stop, _Unknown
-
-
-def _inputs(request: Request):
-    if type(request) is not Request or type(request.board) is not chess.Board:
-        _stop("input")
-    pawn = chess.parse_square(request.pawn_square)
-    target = chess.parse_square(request.target_square)
-    kept = chess.Move.from_uci(request.supported_root)
-    lost = chess.Move.from_uci(request.unsupported_root)
-    capture = chess.Move.from_uci(request.capture_uci)
-    if kept == lost:
-        _stop("root")
-    return pawn, target, kept, lost, capture
+from .pawn_exchange_witness import verify as verify
 
 
 def assess(
@@ -67,24 +54,3 @@ def assess(
         return Result("unknown", str(error), None)
     except (ValueError, TypeError, IndexError, KeyError, OverflowError):
         return Result("unknown", "input", None)
-
-
-def verify(
-    request: Request,
-    proposed: Result,
-    *,
-    deadline: float,
-    budget: list[int],
-    clock: Callable[[], float] = time.monotonic,
-) -> bool:
-    """Independently rederive the full consequence before accepting evidence."""
-    if type(proposed) is not Result or proposed.status != "supported":
-        return False
-    actual = assess(request, deadline=deadline, budget=budget, clock=clock)
-    if actual.status != "supported" or actual != proposed:
-        return False
-    try:
-        now = clock()
-        return math.isfinite(now) and now < deadline
-    except (ValueError, TypeError, OverflowError):
-        return False
