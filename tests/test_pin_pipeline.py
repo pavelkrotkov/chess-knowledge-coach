@@ -437,8 +437,8 @@ def _public_pin_prevention_workflow(tmp_path, monkeypatch):
         qualify(setup, named, bad, good, time.monotonic() - 2, time.monotonic() - 1)
 
     histories = (
-        "d4 d5 Nf3 Nf6 h3 e6 Ng1 h6 Bg5 Ne4 Bxd8",
-        "d4 Nf6 Nf3 d5 h3 e6 Ng1 h6 Bg5 Ne4 Bxd8",
+        "d4 d5 Nf3 Nf6 h3 e6 Ng1 h6 a3 g6 a4 Bg7 b3 Kf8 Bg5 Ne4 Bxd8",
+        "d4 Nf6 Nf3 d5 h3 e6 Ng1 h6 a3 g6 a4 Bg7 b3 Kf8 Bg5 Ne4 Bxd8",
     )
 
     def game(text, white, black):
@@ -459,6 +459,31 @@ def _public_pin_prevention_workflow(tmp_path, monkeypatch):
             BlackElo="1700",
         )
         return board, value
+
+    # The original setup permits the king to recapture the exposed bishop.
+    from chess_coach.opening_public_pin_prevent_existing import _named
+    from chess_coach.pin_existing import existing
+
+    old_board, _ = game("d4 d5 Nf3 Nf6 h3 e6 Ng1 h6 Bg5 Ne4 Bxd8", "Peer", "Reference")
+    assert chess.Move.from_uci("e8d8") in old_board.legal_moves
+    old_board.pop()
+    old_board.pop()
+    old_bad = old_board.parse_uci("f6e4")
+    old_good = old_board.parse_uci("h6g5")
+    pins = existing(old_board)
+    attacker, old_pin = next(
+        (attacker, pin)
+        for attacker, pin in pins
+        if attacker == chess.G5 and pin["pinned"] == chess.F6 and pin["rear"] == chess.D8
+    )
+    old_named = _named(attacker, old_pin, old_bad, old_good)
+    started = time.monotonic()
+    assert qualify(old_board, old_named, old_bad, old_good, started, started + 20) is None
+
+    # Both replacement source games must leave no legal recapture on d8.
+    for history in histories:
+        completed, _ = game(history, "Peer", "Reference")
+        assert not any(move.to_square == chess.D8 for move in completed.legal_moves)
 
     root = tmp_path / "public-pin-prevention"
     planning, data = root / ".runtime" / "planning", root / ".runtime" / "data"
