@@ -50,6 +50,7 @@ def _reference_options():
             "anchored_backrank",
             "skewer",
             "double_mate",
+            "discovery_mate",
             "discovery_material",
             "discovery_opportunity",
         }

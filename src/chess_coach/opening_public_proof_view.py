@@ -30,6 +30,7 @@ def view(payload, legacy=None):
         ("anchored_backrank", "anchored_backrank"),
         ("skewer", "skewer"),
         ("double_mate", "double_mate"),
+        ("discovery_mate", "discovery_mate"),
         ("discovery_material", "discovery_material"),
         ("discovery_opportunity", "discovery_opportunity"),
     ):
@@ -66,6 +67,7 @@ def requested(result, window, kind):
         "anchored_backrank",
         "skewer",
         "double_mate",
+        "discovery_mate",
         "discovery_material",
         "discovery_opportunity",
     }:

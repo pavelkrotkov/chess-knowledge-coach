@@ -3,6 +3,7 @@
 from .opening_public_back_rank_policy import policy as back_rank_policy
 from .opening_public_created_backrank_policy import anchored as anchored_backrank_policy
 from .opening_public_created_backrank_policy import policy as created_backrank_policy
+from .opening_public_discovery_mate_policy import policy as discovery_mate_policy
 from .opening_public_discovery_material_policy import opportunity as discovery_opportunity_policy
 from .opening_public_discovery_material_policy import policy as discovery_material_policy
 from .opening_public_double_mate_policy import policy as double_mate_policy
@@ -42,6 +43,7 @@ def choose(base, full, kind, window):
         "anchored_backrank": anchored_backrank_policy,
         "skewer": skewer_policy,
         "double_mate": double_mate_policy,
+        "discovery_mate": discovery_mate_policy,
         "discovery_material": discovery_material_policy,
         "discovery_opportunity": discovery_opportunity_policy,
     }[kind](base, full[1], window)
