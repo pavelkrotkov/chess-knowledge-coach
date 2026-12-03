@@ -5,7 +5,7 @@ from .material_exchange_tree import recaptures
 from .material_values import VALUES as VALUES
 
 
-def exchange(board, move, *, budget=None, check=None):
+def exchange(board, move, *, budget=None, check=None, trace=None):
     """Return material gain or None when this exchange is outside the boundary."""
     if not ordinary_capture(board, move):
         return None
@@ -18,5 +18,5 @@ def exchange(board, move, *, budget=None, check=None):
     if budget is None:
         budget = [0]
     return recaptures(
-        next_board, move.to_square, mover, VALUES[target.piece_type], budget, 1, check
+        next_board, move.to_square, mover, VALUES[target.piece_type], budget, 1, check, trace
     )
