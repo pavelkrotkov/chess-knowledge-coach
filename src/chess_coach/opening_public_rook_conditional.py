@@ -2,14 +2,13 @@
 
 import chess
 
-from .material_exchange import exchange
-from .opening_public_rook_exchange import Limit
+from .opening_public_rook_exchange import Limit, bounded_gain
 from .opening_public_rook_history import available
 from .opening_public_rook_policy import CAPTURE_LIMIT
 
 
 def _reply_board(board, square, reply, check):
-    if reply is None or reply not in board.legal_moves:
+    if reply is None or reply not in board.legal_moves or not available(board, check):
         return None
     if any((board.is_castling(reply), reply.promotion, board.is_en_passant(reply))):
         return None
@@ -32,9 +31,7 @@ def activity(board, square, reply, budget, check):
     if len(options) > CAPTURE_LIMIT:
         raise Limit("captures")
     for move in options:
-        check()
-        gain = exchange(after, move, budget=budget, check=check)
-        check()
+        gain = bounded_gain(after, move, budget, check)
         if gain is None:
             return {"status": "unavailable"}
         if gain > 0:

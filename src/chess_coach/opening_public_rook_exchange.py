@@ -34,18 +34,24 @@ def captures(board, square, budget, check):
     result = []
     beneficiary = "white" if board.turn else "black"
     for move in sorted(options, key=lambda item: item.uci()):
-        check()
-        gain = exchange(board, move, budget=budget, check=check)
-        check()
-        if gain is None:
+        outcome = bounded_gain(board, move, budget, check)
+        if outcome is None:
             return None
         result.append(
             {
                 "uci": move.uci(),
                 "san": board.san(move),
-                "gain": gain,
+                "gain": outcome,
                 "beneficiary": beneficiary,
                 "basis": "capture_after_root",
             }
         )
+    return result
+
+
+def bounded_gain(board, move, budget, check):
+    """Apply the common deadline and shared counter around one exchange."""
+    check()
+    result = exchange(board, move, budget=budget, check=check)
+    check()
     return result

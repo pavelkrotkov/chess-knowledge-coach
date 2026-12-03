@@ -168,10 +168,13 @@ def _public_rook_index_workflow(tmp_path, monkeypatch):
     import chess_coach.opening_public_rook_compare as rook_compare
     import chess_coach.opening_public_rook_scan as rook_scan
     import chess_coach.ops_opening_profile as profile_cli
+    from chess_coach.material_exchange import exchange
     from chess_coach.opening_classification import classify_game
     from chess_coach.opening_full_history_build import build as build_history
+    from chess_coach.opening_profile_cli_report import report as profile_report
     from chess_coach.opening_public_rook_compare import compare, verify
-    from chess_coach.opening_public_rook_exchange import Limit
+    from chess_coach.opening_public_rook_consequence import measure_pair
+    from chess_coach.opening_public_rook_exchange import Limit, clock
     from chess_coach.opening_recent_acquire import acquire
     from chess_coach.opening_recent_index import build as build_recent
     from chess_coach.opening_recent_source import PREFIX_BYTES, PREFIX_NAME
@@ -179,7 +182,7 @@ def _public_rook_index_workflow(tmp_path, monkeypatch):
 
     histories = (
         ("a4 e6 Ra3 g5 c4 b5 cxb5 Nf6 Rc3 a6 Rc5 d6 Rxg5", "white", "e2e4"),
-        ("b3 a5 e3 Ra6 g4 c5 b4 cxb4 Nf3 Rc6 a3 Rc4 d3 Rxg4", "black", "d7d5"),
+        ("e4 e6 b3 a5 e5 Ra6 g4 c5 b4 cxb4 Nf3 Rc6 a3 Rc4 d3 Rxg4", "black", "e7e5"),
     )
 
     def game(moves, white, black):
@@ -229,7 +232,7 @@ def _public_rook_index_workflow(tmp_path, monkeypatch):
             decisions.append((game_id, position_id, alternative, board))
             _, sample = game(moves, f"Reference {index}", f"Peer {index}")
             public.append(str(sample))
-        for index, moves in enumerate(("e4 e5", "b3 d5")):
+        for index, moves in enumerate(("e4 e5", "d4 d5")):
             _, sample = game(moves, f"Other {index}", f"Opponent {index}")
             public.append(str(sample))
         db.close()
@@ -284,11 +287,31 @@ def _public_rook_index_workflow(tmp_path, monkeypatch):
                 "--proof-kind",
                 "rook_file",
             ]
+            try:
+                direct = profile_report(
+                    root,
+                    "learner",
+                    game_id,
+                    position_id,
+                    alternative,
+                    "recent",
+                    proof_kind="rook_file",
+                )
+            except Exception as error:
+                color = "white" if expected[0] == "c3c5" else "black"
+                error.add_note(f"synthetic rook profile fixture: {color}")
+                raise
+            assert direct["public_preparation"] is None
             patch.setattr(sys, "argv", args)
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 profile_cli.main()
-            assert json.loads(output.getvalue())["public_preparation"] is None
+            initial = json.loads(output.getvalue())
+            assert initial["public_preparation"] is None
+            assert (initial["decision_ply"], initial["color"]) == (
+                direct["decision_ply"],
+                direct["color"],
+            )
 
             patch.setattr(sys, "argv", [*args, "--prepare-public"])
             output = io.StringIO()
@@ -339,6 +362,41 @@ def _public_rook_index_workflow(tmp_path, monkeypatch):
             assert verify(
                 moves, witness["ply"], proof["frontier"], proof, [0], time.monotonic() + 10
             )
+            if expected[0] == "c3c5":
+                # The source-root alternative creates EP; the named legal reply
+                # clears it, but that must not make the earlier state supported.
+                entry = source_root.parse_uci(proof["entry"]["uci"])
+                ep_alternative = source_root.parse_uci("b2b4")
+                ep_board = source_root.copy(stack=True)
+                ep_board.push(ep_alternative)
+                assert ep_board.ep_square == chess.B3
+                reply = ep_board.parse_uci("d8e7")
+                after_reply = ep_board.copy(stack=True)
+                after_reply.push(reply)
+                assert after_reply.ep_square is None
+                capture = after_reply.parse_uci("c3c7")
+                oracle_budget = [0]
+                assert (
+                    exchange(
+                        after_reply,
+                        capture,
+                        budget=oracle_budget,
+                        check=clock(time.monotonic() + 10, oracle_budget),
+                    )
+                    == 1
+                )
+                shared_budget = [0]
+                measured = measure_pair(
+                    source_root,
+                    entry,
+                    ep_alternative,
+                    reply,
+                    shared_budget,
+                    clock(time.monotonic() + 10, shared_budget),
+                )
+                assert measured["entry"]["activity"]["status"] == "supported"
+                assert measured["alternative"]["captures"] is None
+                assert measured["alternative"]["activity"]["status"] == "unavailable"
             bounded = compare(moves, witness["ply"], witness["ply"], [0], time.monotonic() + 10)
             assert bounded is not None
             assert bounded["entry"]["activity"]["status"] == "unavailable"
