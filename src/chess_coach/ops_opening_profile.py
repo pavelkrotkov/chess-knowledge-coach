@@ -39,6 +39,7 @@ def main():
                 anchored_backrank=args.proof_kind == "anchored_backrank",
                 pin=args.proof_kind == "pin",
                 pawn_activity=args.proof_kind == "pawn_activity",
+                major_mate=args.proof_kind == "major_mate",
             )
         elif args.recommendation_course:
             from .opening_recommendation_cli import report as recommendation

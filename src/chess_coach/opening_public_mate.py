@@ -11,10 +11,12 @@ from .opening_public_proof_coverage import _selected
 from .opening_public_proof_source import MAX_GAMES
 
 
-def _collect(db, rows, binding, move, start, deadline, result):
+def _collect(
+    db, rows, binding, move, start, deadline, result, *, inspector=inspect, recorder=record
+):
     for number, row in enumerate(rows):
         try:
-            item = inspect(db, row, binding, move, start, deadline)
+            item = inspector(db, row, binding, move, start, deadline)
         except (TimeoutError, sqlite3.OperationalError):
             if time.monotonic() < deadline:
                 raise
@@ -24,7 +26,7 @@ def _collect(db, rows, binding, move, start, deadline, result):
             result["unsupported"] += 1
             result["preparation_incomplete"] += 1
             continue
-        record(result, item)
+        recorder(result, item)
 
 
 def branch(db, binding, move, deadline, *, start):

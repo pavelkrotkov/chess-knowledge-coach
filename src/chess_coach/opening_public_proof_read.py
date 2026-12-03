@@ -53,6 +53,7 @@ def lookup(
             "mate",
             "pin",
             "pawn_activity",
+            "major_mate",
             "short_mate",
             "back_rank",
             "created_backrank",

@@ -3100,7 +3100,7 @@ def _immediate_mate_index_workflow(tmp_path, monkeypatch):
             mate_board = chess.Board()
             for mate_uci in mate_history.split():
                 mate_board.push_uci(mate_uci)
-            assert mate_board.is_checkmate()
+            assert mate_board.is_checkmate() == (not mate_history.endswith("h5g5"))
             mate_pgn = chess.pgn.Game.from_board(mate_board)
             mate_pgn.headers.update(
                 Event="Rated Blitz game",
@@ -3159,9 +3159,13 @@ def _immediate_mate_index_workflow(tmp_path, monkeypatch):
         for mate_uci in mate_repeated.split()[:6]:
             mate_repetition_board.push_uci(mate_uci)
         assert mate_repetition_board.is_repetition(2)
+        # The extra alternative-branch game declines a legal major-piece mate.
+        mate_unplayed = " ".join([*mate_histories[1].split()[:-1], "h5g5"])
         mate_text = "\n\n".join(
             mate_reference(mate_index, mate_history)
-            for mate_index, mate_history in enumerate((*mate_histories, mate_repeated))
+            for mate_index, mate_history in enumerate(
+                (mate_histories[0], mate_unplayed, mate_histories[1], mate_repeated)
+            )
         )
         noise = base64.b64encode(random.Random(743).randbytes(1_400_000)).decode()
         mate_zstd = subprocess.run(
@@ -3187,8 +3191,8 @@ def _immediate_mate_index_workflow(tmp_path, monkeypatch):
 
         with httpx.Client(transport=httpx.MockTransport(mate_response)) as mate_fake:
             acquire(mate_root, "learner", client=mate_fake)
-        assert build_recent(mate_root, "learner")["accepted"] == 3
-        assert build_mate_history(mate_root, "learner")["accepted"] == 3
+        assert build_recent(mate_root, "learner")["accepted"] == 4
+        assert build_mate_history(mate_root, "learner")["accepted"] == 4
         mate_cli.setenv("CHESS_SUBJECT", "learner")
         mate_cli.setenv("CHESS_DB", str(mate_db_path))
         mate_cli.setattr(
@@ -3282,25 +3286,32 @@ def _immediate_mate_index_workflow(tmp_path, monkeypatch):
             assert mate_prepared["mate_policy"]["window"] == mate_window
             assert mate_prepared["branches"] == mate_result
             for mate_label, mate_history in zip(
-                ("played", "alternative"), mate_histories, strict=True
+                ("played", "alternative"), (mate_histories[0], mate_unplayed), strict=True
             ):
                 mate_branch = mate_result[mate_label]
-                mate_expected = 2 if mate_label == "played" else 1
+                mate_expected = 2
                 assert mate_branch["eligible"] == mate_branch["selected"] == mate_expected
                 if mate_window == "continuation":
                     assert mate_branch["status"] == "incomplete"
-                    assert mate_branch["ended_before_window"] == 1
-                    assert mate_branch["unsupported"] == mate_expected - 1
+                    assert mate_branch["ended_before_window"] == (
+                        1 if mate_label == "played" else 2
+                    )
+                    assert mate_branch["unsupported"] == (1 if mate_label == "played" else 0)
                     assert mate_branch["censored"] == 0
                     assert mate_branch["preparation_incomplete"] == mate_expected
                     assert mate_branch["example"] is None
                     continue
-                assert mate_branch["analyzed"] == mate_branch["supported"] == 1
-                assert mate_branch["unsupported"] == mate_expected - 1
-                assert mate_branch["censored"] == mate_expected - 1
-                assert mate_branch["preparation_incomplete"] == mate_expected - 1
+                assert (
+                    mate_branch["analyzed"]
+                    == mate_branch["supported"]
+                    == (1 if mate_label == "played" else 2)
+                )
+                assert mate_branch["unsupported"] == (1 if mate_label == "played" else 0)
+                assert mate_branch["censored"] == (1 if mate_label == "played" else 0)
+                assert mate_branch["preparation_incomplete"] == (1 if mate_label == "played" else 0)
                 mate_example = mate_branch["example"]
-                assert mate_example["ply"] == 31 and mate_example["recorded_mate"]
+                assert mate_example["ply"] == 31
+                assert mate_example["recorded_mate"] == (mate_label == "played")
                 assert [item["move"] for item in mate_example["alternatives"]] == ["h5f7"]
                 assert mate_example["alternatives"][0]["reason"] == "immediate_checkmate"
                 mate_source_board = chess.Board()
@@ -3325,6 +3336,52 @@ def _immediate_mate_index_workflow(tmp_path, monkeypatch):
                 assert json.loads(mate_stored[1]) == mate_history.split()
                 assert json.loads(mate_stored[2])["Result"] == "1-0"
                 assert mate_example["record_hash"]
+        # Major-piece tasks reuse the same original histories and proof store.
+        from chess_coach.opening_public_major_mate import evaluate as evaluate_major
+        from chess_coach.opening_public_major_mate_policy import policy as major_policy
+
+        major_start = time.monotonic()
+        major_selected = major_policy(mate_base, mate_full[1], "initial")
+        major_result, _, _ = evaluate_major(
+            mate_full[0], major_selected, major_start, major_start + 20
+        )
+        major_played = major_result["played"]
+        major_other = major_result["alternative"]
+        assert major_played["supported"] == 1 and major_played["applicable"] == 1
+        major_line = major_played["example"]["recorded_line"]
+        assert 1 < major_line["plies"] <= 36
+        assert len(major_line["san"]) == major_line["plies"]
+        assert major_other["supported"] == 2 and major_other["applicable"] == 2
+        major_example = major_other["example"]
+        assert major_example["recorded_line"] is None and not major_example["recorded_mate"]
+        assert "h5f7" in {answer["move"] for answer in major_example["alternatives"]}
+        mate_cli.setattr(
+            sys,
+            "argv",
+            [
+                "opening-profile",
+                "--project-root",
+                str(mate_root),
+                "--game-id",
+                str(mate_game),
+                "--position-id",
+                str(mate_position),
+                "--alternative",
+                "d2d4",
+                "--reference",
+                "recent",
+                "--prepare-public",
+                "--proof-kind",
+                "major_mate",
+            ],
+        )
+        major_output = io.StringIO()
+        with contextlib.redirect_stdout(major_output):
+            mate_cli_main.main()
+        major_prepared = json.loads(major_output.getvalue())
+        assert major_prepared["version"] == "public-opening-major-piece-mate-v1"
+        assert major_prepared["branches"] == major_result
+
         # A real black-owned selection must analyze the same game
         # even though its final mate was delivered by the other side.
         mate_black_start = time.monotonic()
@@ -3436,6 +3493,97 @@ def _immediate_mate_index_workflow(tmp_path, monkeypatch):
             assert mate_page.status_code == 200
             assert b"Prepared public immediate mates" in mate_page.data
             assert mate_page.data.count(b"Public mate example") == 2
+        with mate_cli.context() as major_read:
+            import chess_coach.opening_public_major_mate_game as major_game_module
+
+            major_read.setattr(major_game_module, "immediate", mate_forbidden)
+            major_read.setattr(major_game_module, "recorded", mate_forbidden)
+            major_read.setattr(chess.engine.SimpleEngine, "popen_uci", mate_forbidden)
+            major_read.setattr(httpx.Client, "send", mate_forbidden)
+            major_shown = mate_cli_report(
+                mate_root,
+                "learner",
+                mate_game,
+                mate_position,
+                "d2d4",
+                "recent",
+                proof_kind="major_mate",
+            )["public_preparation"]
+            assert major_shown["branches"] == major_result
+            major_read.setattr(
+                sys,
+                "argv",
+                [
+                    "opening-profile",
+                    "--project-root",
+                    str(mate_root),
+                    "--game-id",
+                    str(mate_game),
+                    "--position-id",
+                    str(mate_position),
+                    "--alternative",
+                    "d2d4",
+                    "--reference",
+                    "recent",
+                    "--proof-kind",
+                    "major_mate",
+                ],
+            )
+            major_output = io.StringIO()
+            with contextlib.redirect_stdout(major_output):
+                mate_cli_main.main()
+            assert json.loads(major_output.getvalue())["public_preparation"] == major_shown
+            major_page = mate_client.get(
+                mate_route,
+                query_string={
+                    "reference": "recent",
+                    "alternative": "d2d4",
+                    "proof_kind": "major_mate",
+                },
+                base_url="https://coach.invalid",
+                headers={"Tailscale-User-Login": "fixture"},
+            )
+            assert major_page.status_code == 200
+            assert b"Prepared public major-piece mates" in major_page.data
+            assert major_page.data.count(b"Public example") == 2
+            assert b"not a forced conversion" in major_page.data
+            missing_page = mate_client.get(
+                mate_route,
+                query_string={
+                    "reference": "recent",
+                    "alternative": "d2d4",
+                    "proof_kind": "major_mate",
+                    "fork_window": "continuation",
+                },
+                base_url="https://coach.invalid",
+                headers={"Tailscale-User-Login": "fixture"},
+            )
+            assert b"No current major-piece mate preparation" in missing_page.data
+            major_index = mate_full[0][0]
+            major_original = major_index.read_bytes()
+            major_mode = major_index.stat().st_mode & 0o777
+            try:
+                major_index.chmod(major_mode | 0o200)
+                major_index.write_bytes(major_original + b"changed")
+                major_index.chmod(major_mode)
+                stale = mate_cli_report(
+                    mate_root,
+                    "learner",
+                    mate_game,
+                    mate_position,
+                    "d2d4",
+                    "recent",
+                    proof_kind="major_mate",
+                )["public_preparation"]
+                assert stale is None
+            finally:
+                major_index.chmod(major_mode | 0o200)
+                major_index.write_bytes(major_original)
+                major_index.chmod(major_mode)
+            assert (
+                hashlib.sha256(major_index.read_bytes()).digest()
+                == hashlib.sha256(major_original).digest()
+            )
         assert hashlib.sha256(mate_db_path.read_bytes()).hexdigest() == mate_db_hash
         print("synthetic indexed immediate mate: both branches and unavailable window")
 
