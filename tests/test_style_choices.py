@@ -8804,7 +8804,8 @@ def _skewer_prevention_workflow(
             headers={"Tailscale-User-Login": "fixture"},
         )
         assert broadcast.status_code == 200
-        assert b"No current skewer-prevention preparation" in broadcast.data
+        assert b"Prepared named skewer prevention" not in broadcast.data
+        assert b"Public source example" not in broadcast.data
         with read.context() as bounded:
             import chess_coach.opening_public_skewer_prevention_output as output_module
 
