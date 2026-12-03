@@ -7,8 +7,10 @@ def moves(board, tablebase, budget, depth, evaluate):
     moves = sorted(board.legal_moves, key=lambda m: (not board.is_zeroing(m), m.uci()))
     for move in moves:
         board.push(move)
-        child_low, child_high, child_reason = evaluate(board, tablebase, budget, depth - 1)
-        board.pop()
+        try:
+            child_low, child_high, child_reason = evaluate(board, tablebase, budget, depth - 1)
+        finally:
+            board.pop()
         low, high = max(low, -child_high), max(high, -child_low)
         if child_low != child_high:
             reason = child_reason

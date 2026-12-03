@@ -1502,6 +1502,7 @@ def test_duplicate_imports_do_not_count_as_independent_games(monkeypatch, tmp_pa
     _double_mate_index_workflow(tmp_path, monkeypatch)
     _skewer_index_workflow(tmp_path, monkeypatch)
     _pawn_activity_index_workflow(tmp_path, monkeypatch)
+    _pawn_endgame_index_workflow(tmp_path, monkeypatch)
     _back_rank_index_workflow(tmp_path, monkeypatch)
     _short_mate_index_workflow(tmp_path, monkeypatch)
     _immediate_mate_index_workflow(tmp_path, monkeypatch)
@@ -6972,6 +6973,433 @@ def _pawn_activity_index_workflow(tmp_path, monkeypatch):
                 )
                 assert stale.status_code == 200
                 assert b"No current pawn-activity preparation" in stale.data
+            finally:
+                with prefix_path.open("r+b") as stream:
+                    stream.write(original[:1])
+                prefix_path.chmod(0o400)
+        assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
+
+
+def _pawn_endgame_index_workflow(tmp_path, monkeypatch):
+    """Prepare and read later original-history pawn evidence from both branches."""
+    import base64
+    import contextlib
+    import hashlib
+    import random
+    import subprocess
+    import time
+
+    import httpx
+
+    import chess_coach.mastery as mastery
+    import chess_coach.objective_worker as objective_worker
+    import chess_coach.opening_public_pawn_endgame_choice as endgame_choice
+    import chess_coach.opening_public_pawn_endgame_game as endgame_game
+    import chess_coach.opening_public_pawn_endgame_promotion as endgame_promotion
+    import chess_coach.opening_public_pawn_endgame_proof as endgame_proof
+    import chess_coach.ops_opening_profile as profile_cli
+    import chess_coach.pawn_tables as pawn_tables
+    from chess_coach.opening_classification import classify_game
+    from chess_coach.opening_full_history_build import build as build_history
+    from chess_coach.opening_profile_cli_db import private_database
+    from chess_coach.opening_public_fork_later import bound
+    from chess_coach.opening_public_pawn_endgame import evaluate
+    from chess_coach.opening_public_pawn_endgame_policy import policy
+    from chess_coach.opening_public_proof_source import binding
+    from chess_coach.opening_recent_acquire import acquire
+    from chess_coach.opening_recent_index import build as build_recent
+    from chess_coach.opening_recent_source import PREFIX_BYTES, PREFIX_NAME
+    from chess_coach.opening_snapshot import SOURCE, VERSION, import_snapshot
+
+    played_moves = [
+        "g1f3",
+        "d7d5",
+        "d2d4",
+        "g8f6",
+        "h2h4",
+        "c7c5",
+        "d4c5",
+        "g7g5",
+        "d1d5",
+        "g5h4",
+        "d5f7",
+        "e8f7",
+        "h1h4",
+        "b7b5",
+        "c5b6",
+        "d8b6",
+        "h4h7",
+        "h8h7",
+        "a2a4",
+        "b6f2",
+        "e1f2",
+        "e7e6",
+        "e2e4",
+        "f6e4",
+        "f2e3",
+        "e4d2",
+        "f3d2",
+        "a7a5",
+        "g2g4",
+        "h7h2",
+        "b2b4",
+        "a5b4",
+        "c2c3",
+        "a8a4",
+        "c3b4",
+        "h2d2",
+        "c1d2",
+        "a4a1",
+        "d2c3",
+        "f8b4",
+        "c3b4",
+        "a1b1",
+        "g4g5",
+        "b1b4",
+        "g5g6",
+        "f7g6",
+        "f1h3",
+        "e6e5",
+        "h3c8",
+        "b4c4",
+        "c8h3",
+        "e5e4",
+        "h3e6",
+        "c4c2",
+        "e6g4",
+        "c2c3",
+        "e3d2",
+        "c3g3",
+        "g4d7",
+        "b8d7",
+        "d2c1",
+        "d7b6",
+        "c1b1",
+        "e4e3",
+        "b1c2",
+        "e3e2",
+        "c2b1",
+        "g3c3",
+        "b1a1",
+        "c3g3",
+        "a1a2",
+        "g3c3",
+        "a2b2",
+        "c3c4",
+        "b2b1",
+        "c4d4",
+        "b1a2",
+        "d4b4",
+        "a2a1",
+        "b4d4",
+        "a1b2",
+        "g6f7",
+        "b2c1",
+        "f7e8",
+        "c1b2",
+        "b6c8",
+        "b2a2",
+        "d4d6",
+        "a2b1",
+        "e8d8",
+        "b1a1",
+        "d6c6",
+        "a1a2",
+        "c6c4",
+        "a2b3",
+        "c8d6",
+        "b3a2",
+        "d6e8",
+        "a2b3",
+        "c4c5",
+        "b3a4",
+        "d8c8",
+        "a4b4",
+        "e8g7",
+        "b4c5",
+        "g7e6",
+        "c5d5",
+        "c8b8",
+        "d5e6",
+        "e2e1q",
+    ]
+    alternative_moves = ["g1f3", "g8f6", "d2d4", "d7d5", *played_moves[4:]]
+    initial_boards = []
+    for history in (played_moves, alternative_moves):
+        board = chess.Board()
+        for uci in history[:4]:
+            board.push_uci(uci)
+        initial_boards.append(board)
+    assert initial_boards[0].board_fen() == initial_boards[1].board_fen()
+    assert initial_boards[0].halfmove_clock != initial_boards[1].halfmove_clock
+    for board in initial_boards:
+        board.push_uci("h2h4")
+    assert initial_boards[0].fen() == initial_boards[1].fen()
+
+    boards = []
+    for history in (played_moves, alternative_moves):
+        board = chess.Board()
+        for uci in history[:-1]:
+            board.push_uci(uci)
+        assert board.turn == chess.BLACK and board.halfmove_clock == 0
+        assert board.occupied == board.kings | board.pawns
+        assert board.parse_uci("e2e1q") in board.legal_moves
+        assert board.parse_uci("e2e1n") in board.legal_moves
+        boards.append(board.copy(stack=True))
+        board.push_uci(history[-1])
+    assert boards[0].fen() == boards[1].fen()
+    assert tuple(boards[0].move_stack) != tuple(boards[1].move_stack)
+
+    def public_game(history, number):
+        board = chess.Board()
+        for uci in history:
+            board.push_uci(uci)
+        game = chess.pgn.Game.from_board(board)
+        game.headers.update(
+            Event="Rated Blitz game",
+            White=f"Reference {number}",
+            Black=f"Peer {number}",
+            Result="0-1",
+            Date="2026.10.01",
+            TimeControl="600+0",
+            WhiteElo="1700",
+            BlackElo="1650",
+        )
+        return game
+
+    played = public_game(played_moves, 1)
+    alternative = public_game(alternative_moves, 2)
+    root = tmp_path / "public-pawn-endgame"
+    planning, data = root / ".runtime" / "planning", root / ".runtime" / "data"
+    planning.mkdir(parents=True, mode=0o700)
+    data.mkdir(mode=0o700)
+    db_path = data / "synthetic.sqlite"
+    with monkeypatch.context() as patch:
+        patch.delenv("CHESS_SCHEMA_COMPAT", raising=False)
+        db = Database(db_path)
+        db.initialize()
+        import_snapshot(db)
+        played.headers.update(
+            White="synthetic peer", Black="learner", UTCDate="2026.01.02", UTCTime="12:06:00"
+        )
+        ingest_pgn(db, str(played))
+        game_id = db.connection.execute("SELECT max(id) FROM games").fetchone()[0]
+        position_id = db.connection.execute(
+            "SELECT id FROM positions WHERE game_id=? AND ply=2", (game_id,)
+        ).fetchone()[0]
+        classify_game(db, game_id, version=VERSION, source_url=SOURCE)
+        db.close()
+        before = hashlib.sha256(db_path.read_bytes()).hexdigest()
+        played.headers.update(White="Reference 1", Black="Peer 1")
+        text = "\n\n".join((str(played), str(alternative)))
+        noise = base64.b64encode(random.Random(802).randbytes(1_400_000)).decode()
+        compressed = subprocess.run(
+            ["/usr/bin/zstd", "-q", "-c"],
+            input=(text + "\n\n{" + noise).encode(),
+            stdout=subprocess.PIPE,
+            check=True,
+        ).stdout
+        assert len(compressed) > PREFIX_BYTES
+        prefix = compressed[:PREFIX_BYTES]
+
+        def response(request):
+            return httpx.Response(
+                206,
+                headers={
+                    "Content-Range": f"bytes 0-{PREFIX_BYTES - 1}/{PREFIX_BYTES * 2}",
+                    "Content-Length": str(PREFIX_BYTES),
+                    "ETag": '"synthetic-pawn-endgame"',
+                },
+                content=prefix,
+                request=request,
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(response)) as client:
+            acquire(root, "learner", client=client)
+        assert build_recent(root, "learner")["accepted"] == 2
+        assert build_history(root, "learner")["accepted"] == 2
+        patch.setenv("CHESS_DB", str(db_path))
+        patch.setenv("CHESS_SUBJECT", "learner")
+        args = [
+            "opening-profile",
+            "--project-root",
+            str(root),
+            "--game-id",
+            str(game_id),
+            "--position-id",
+            str(position_id),
+            "--alternative",
+            "g8f6",
+            "--reference",
+            "recent",
+            "--proof-kind",
+            "pawn_endgame",
+            "--fork-window",
+            "terminal",
+        ]
+        patch.setattr(sys, "argv", args)
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            profile_cli.main()
+        assert json.loads(output.getvalue())["public_preparation"] is None
+
+        # One source-bound low-node scan must report unknown, not a negative result.
+        start = time.monotonic()
+        with private_database(root, "learner") as read_db:
+            base, _ = binding(read_db, root, "learner", game_id, position_id, "g8f6", start + 30)
+        full = bound(root, "learner", start + 30)
+        selected = policy(base, full[1], "terminal")
+        with patch.context() as limited:
+            limited.setattr(endgame_game, "MAX_NODES", 1)
+            result, _, _ = evaluate(full[0], selected, start, start + 20)
+        assert result["played"]["example"] is None
+        assert result["played"]["preparation_incomplete"] >= 1
+
+        # Interrupt a real alternative scan after its push: the source board is restored.
+        from types import SimpleNamespace
+
+        import chess_coach.opening_public_mate as collector
+
+        entered = {"value": False}
+        original_alternative = endgame_choice._alternative
+        original_check = endgame_game._check
+
+        def interrupted_alternative(board, *arguments):
+            before_fen, before_stack = board.fen(), tuple(board.move_stack)
+            entered["value"] = True
+            try:
+                return original_alternative(board, *arguments)
+            finally:
+                assert board.fen() == before_fen
+                assert tuple(board.move_stack) == before_stack
+
+        def interrupted_check(deadline):
+            if entered["value"]:
+                raise TimeoutError("fixture deadline")
+            original_check(deadline)
+
+        with patch.context() as interrupted:
+            interrupted.setattr(endgame_choice, "_alternative", interrupted_alternative)
+            interrupted.setattr(endgame_game, "_check", interrupted_check)
+            interrupted.setattr(collector, "time", SimpleNamespace(monotonic=lambda: start + 21))
+            timed, _, _ = evaluate(full[0], selected, start, start + 20)
+        assert entered["value"]
+        assert timed["played"]["interrupted"] is True
+        assert timed["played"]["example"] is None
+
+        # A later timeout retains the first independently rechecked choice only.
+        calls = {"count": 0}
+
+        def interrupted_after_choice(board, *arguments):
+            calls["count"] += 1
+            if calls["count"] == 3:
+                raise TimeoutError("fixture deadline after one verified choice")
+            return original_alternative(board, *arguments)
+
+        with patch.context() as partial:
+            partial.setattr(endgame_choice, "_alternative", interrupted_after_choice)
+            partial_result, _, _ = evaluate(full[0], selected, start, start + 20)
+        partial_played = partial_result["played"]
+        assert partial_played["interrupted"] is True
+        assert partial_played["preparation_incomplete"] >= 1
+        partial_proof = partial_played["example"]["proof"]
+        assert partial_proof["interrupted"] is True
+        partial_choices = {item["move"]["uci"]: item for item in partial_proof["alternatives"]}
+        assert partial_choices["e2e1b"]["status"] == "complete"
+        assert partial_choices["e2e1n"]["status"] == "unknown"
+        assert partial_choices["e2e1n"]["reason"] == "deadline"
+
+        patch.setattr(sys, "argv", [*args, "--prepare-public"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            profile_cli.main()
+        prepared = json.loads(output.getvalue())
+        assert prepared["pawn_endgame_policy"]["window"] == "terminal"
+        assert prepared["pawn_endgame_policy"]["promotion"] == {
+            "version": "public-promotion-v1",
+            "verifier": "promotion-verifier-v1",
+            "objectives": {"promote_now": 1, "force_promotion_within_two": 3},
+            "reply_limit": 100,
+            "nodes_per_game_shared": 6000,
+        }
+        for label in ("played", "alternative"):
+            branch = prepared["branches"][label]
+            assert branch["eligible"] == branch["selected"] == branch["supported"] == 1
+            assert branch["censored"] == 1 and branch["skipped_later_plies"] == 37
+            example = branch["example"]
+            assert example["ply"] == 110 and example["recorded_uci"] == "e2e1q"
+            assert example["proof"]["lower"] == example["proof"]["upper"] == 1
+            choices = {item["move"]["uci"]: item for item in example["proof"]["alternatives"]}
+            assert choices["e2e1q"]["result"] == "preserves"
+            assert choices["e2e1n"]["result"] == "worsens"
+            assert choices["e2e1q"]["promotion"] == choices["e2e1n"]["promotion"] == "supported"
+            assert example["nodes_used"] <= 6000
+
+        def forbidden(*_args, **_kwargs):
+            raise AssertionError("proof, engine, provider, or learning on private read")
+
+        with patch.context() as read:
+            read.setattr(endgame_proof, "bounds", forbidden)
+            read.setattr(endgame_choice, "_alternative", forbidden)
+            read.setattr(endgame_promotion, "judge", forbidden)
+            read.setattr(chess.engine.SimpleEngine, "popen_uci", forbidden)
+            read.setattr(httpx.Client, "send", forbidden)
+            read.setattr(mastery, "update_mastery", forbidden)
+            read.setattr(objective_worker, "process", forbidden)
+            read.setattr(sys, "argv", args)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                profile_cli.main()
+            shown = json.loads(output.getvalue())["public_preparation"]
+            assert shown["pawn_endgame_status"] == "prepared"
+            assert shown["branches"] == prepared["branches"]
+            app = create_app(
+                db_path=db_path,
+                project_root=root,
+                subject="learner",
+                actor="fixture",
+                corpus="test",
+                login="fixture",
+                origin="https://coach.invalid",
+            )
+            route = f"/repertoire/games/{game_id}/openings/{position_id}/profile"
+            client = app.test_client()
+            query = {
+                "reference": "recent",
+                "alternative": "g8f6",
+                "proof_kind": "pawn_endgame",
+                "fork_window": "terminal",
+            }
+            page = client.get(
+                route,
+                query_string=query,
+                base_url="https://coach.invalid",
+                headers={"Tailscale-User-Login": "fixture"},
+            )
+            assert page.status_code == 200 and b"Prepared public later pawn endgames" in page.data
+            assert page.data.count(b"Public example") == 2
+            with read.context() as missing:
+                missing.setattr(pawn_tables, "verified_manifest", lambda *_: None)
+                unavailable = client.get(
+                    route,
+                    query_string=query,
+                    base_url="https://coach.invalid",
+                    headers={"Tailscale-User-Login": "fixture"},
+                )
+                assert b"No current pawn-endgame preparation" in unavailable.data
+            prefix_path = planning / PREFIX_NAME
+            original = prefix_path.read_bytes()
+            prefix_path.chmod(0o600)
+            try:
+                with prefix_path.open("r+b") as stream:
+                    stream.write(bytes([original[0] ^ 1]))
+                stale = client.get(
+                    route,
+                    query_string=query,
+                    base_url="https://coach.invalid",
+                    headers={"Tailscale-User-Login": "fixture"},
+                )
+                assert b"No current pawn-endgame preparation" in stale.data
             finally:
                 with prefix_path.open("r+b") as stream:
                     stream.write(original[:1])

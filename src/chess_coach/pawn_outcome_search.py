@@ -1,23 +1,14 @@
 """Bounded minimax intervals, with draw claims as optional actions."""
 
-from dataclasses import dataclass, field
-
+from .pawn_outcome_budget import Budget as Budget
 from .pawn_outcome_leaf import reset_value, terminal
 from .pawn_outcome_walk import moves
 
 
-@dataclass
-class Budget:
-    limit: int
-    nodes: int = 0
-    native_wdl: dict[str, int] = field(default_factory=dict)
-
-
 def bounds(board, tablebase, budget, depth):
     """Return inclusive WDL bounds for the current player under optimal claims."""
-    if budget.nodes >= budget.limit:
+    if not budget.visit():
         return (-1, 1, "node_limit")
-    budget.nodes += 1
     outcome = terminal(board)
     if outcome is not None:
         return outcome

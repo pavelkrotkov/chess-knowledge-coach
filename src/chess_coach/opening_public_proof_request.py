@@ -22,10 +22,12 @@ def normalize(
     pawn_activity=False,
     major_mate=False,
     rook_file=False,
+    pawn_endgame=False,
 ):
     if mate and any((protection, capture_pv, defense_pv)):
         raise ValueError("invalid mate selection")
     choices = (
+        (pawn_endgame, "pawn_endgame"),
         (rook_file, "rook_file"),
         (major_mate, "major_mate"),
         (pawn_activity, "pawn_activity"),
@@ -47,6 +49,27 @@ def normalize(
     )
     kind = next((name for enabled, name in choices if enabled), "capture")
     invalid = {
+        "pawn_endgame": (
+            forks,
+            prevent,
+            protection,
+            capture_pv,
+            defense_pv,
+            mate,
+            short_mate,
+            back_rank,
+            skewer,
+            double_mate,
+            discovery_material,
+            discovery_opportunity,
+            created_backrank,
+            anchored_backrank,
+            pin,
+            pawn_activity,
+            major_mate,
+            rook_file,
+            window != "terminal",
+        ),
         "rook_file": (
             forks,
             prevent,
@@ -229,6 +252,7 @@ def normalize(
         ),
     }
     messages = {
+        "pawn_endgame": "invalid pawn endgame selection",
         "rook_file": "invalid rook file selection",
         "major_mate": "invalid major-piece mate selection",
         "pawn_activity": "invalid pawn activity selection",
@@ -250,7 +274,8 @@ def normalize(
     }
     if any(invalid.get(kind, ())):
         raise ValueError(messages[kind])
-    if window not in {"initial", "continuation"}:
+    allowed = {"pawn_endgame": {"terminal"}}.get(kind, {"initial", "continuation"})
+    if window not in allowed:
         raise ValueError("invalid fork window")
     return kind
 

@@ -11,7 +11,9 @@ def parse():
     parser.add_argument("--position-id", required=True, type=int)
     parser.add_argument("--alternative", required=True)
     parser.add_argument("--reference", choices=("broadcast", "recent"), default="broadcast")
-    parser.add_argument("--fork-window", choices=("initial", "continuation"), default="initial")
+    parser.add_argument(
+        "--fork-window", choices=("initial", "continuation", "terminal"), default="initial"
+    )
     parser.add_argument(
         "--proof-kind",
         choices=(
@@ -24,6 +26,7 @@ def parse():
             "mate_defense",
             "pin",
             "pawn_activity",
+            "pawn_endgame",
             "rook_file",
             "major_mate",
             "short_mate",

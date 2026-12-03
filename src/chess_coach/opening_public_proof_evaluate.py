@@ -9,6 +9,7 @@ from .opening_public_major_mate import evaluate as major_mate_evaluate
 from .opening_public_mate import evaluate as mate_evaluate
 from .opening_public_mate_defense import evaluate as mate_defense_evaluate
 from .opening_public_pawn_activity import evaluate as pawn_activity_evaluate
+from .opening_public_pawn_endgame import evaluate as pawn_endgame_evaluate
 from .opening_public_pin import evaluate as pin_evaluate
 from .opening_public_prevention import evaluate as prevention_evaluate
 from .opening_public_proof_prepare import branches
@@ -36,6 +37,7 @@ def evaluate(index, base, identity, full, start, deadline):
         ("major_mate", major_mate_evaluate),
         ("pin", pin_evaluate),
         ("pawn_activity", pawn_activity_evaluate),
+        ("pawn_endgame", pawn_endgame_evaluate),
         ("rook_file", rook_file_evaluate),
         ("prevention", prevention_evaluate),
     ):

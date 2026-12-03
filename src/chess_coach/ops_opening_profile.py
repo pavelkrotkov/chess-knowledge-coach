@@ -5,11 +5,13 @@ import os
 
 from .opening_profile_cli_args import parse as parse_arguments
 from .opening_profile_cli_report import preparation, prepare_public, report
+from .opening_public_proof_window import validate_window
 
 
 def main():
     args = parse_arguments()
     try:
+        validate_window(args.proof_kind, args.fork_window)
         arguments = (
             args.project_root,
             os.environ["CHESS_SUBJECT"],
@@ -42,6 +44,7 @@ def main():
                 pawn_activity=args.proof_kind == "pawn_activity",
                 rook_file=args.proof_kind == "rook_file",
                 major_mate=args.proof_kind == "major_mate",
+                pawn_endgame=args.proof_kind == "pawn_endgame",
             )
         elif args.recommendation_course:
             from .opening_recommendation_cli import report as recommendation

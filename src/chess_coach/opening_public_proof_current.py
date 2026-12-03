@@ -3,7 +3,7 @@
 from .opening_public_fork_later import bound as full_bound
 from .opening_public_proof_source import binding, check
 from .opening_public_proof_versions import current as current_preparation
-from .opening_public_proof_window import choose
+from .opening_public_proof_window import choose, validate_window
 from .style_schedule_budget import history_budget
 
 
@@ -15,6 +15,7 @@ def selected(directory, identity, root, subject, deadline, window, *, kind="fork
         "mate_defense",
         "pin",
         "pawn_activity",
+        "pawn_endgame",
         "rook_file",
         "major_mate",
         "short_mate",
@@ -29,8 +30,7 @@ def selected(directory, identity, root, subject, deadline, window, *, kind="fork
         raise ValueError("invalid proof kind")
     if window == "initial" and kind == "fork":
         return (*current_preparation(directory, identity), None)
-    if window not in {"initial", "continuation"}:
-        raise ValueError("invalid fork window")
+    validate_window(kind, window)
     try:
         full = full_bound(root, subject, deadline)
     except (OSError, ValueError, TypeError, KeyError):

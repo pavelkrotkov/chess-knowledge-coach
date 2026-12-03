@@ -7,13 +7,15 @@ from .pawn_outcome_search import Budget, bounds
 def _alternative(board, move, tablebase, budget, depth):
     view = move_view(board, move)
     board.push(move)
-    low, high, reason = bounds(board, tablebase, budget, depth - 1)
-    board.pop()
+    try:
+        low, high, reason = bounds(board, tablebase, budget, depth - 1)
+    finally:
+        board.pop()
     return {"move": view, "lower": -high, "upper": -low, "reason": reason}
 
 
-def report(board, tablebase, node_limit, max_plies):
-    budget = Budget(node_limit)
+def report(board, tablebase, node_limit, max_plies, *, budget=None):
+    budget = budget if budget is not None else Budget(node_limit)
     low, high, reason = bounds(board, tablebase, budget, max_plies)
     moves = (
         []

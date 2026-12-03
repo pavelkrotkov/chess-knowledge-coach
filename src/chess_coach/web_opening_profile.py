@@ -27,7 +27,8 @@ def _reference_options():
     proof_kind = request.args.get("proof_kind", "fork")
     if (
         reference not in {"broadcast", "recent"}
-        or fork_window not in {"initial", "continuation"}
+        or fork_window not in {"initial", "continuation", "terminal"}
+        or (fork_window == "terminal") != (proof_kind == "pawn_endgame")
         or proof_kind
         not in {
             "fork",
@@ -39,6 +40,7 @@ def _reference_options():
             "mate_defense",
             "pin",
             "pawn_activity",
+            "pawn_endgame",
             "rook_file",
             "major_mate",
             "short_mate",

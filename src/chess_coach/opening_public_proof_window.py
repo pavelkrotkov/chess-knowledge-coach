@@ -10,6 +10,7 @@ from .opening_public_fork_later import bound as full_bound
 from .opening_public_major_mate_policy import policy as major_mate_policy
 from .opening_public_mate_defense import policy as mate_defense_policy
 from .opening_public_mate_policy import policy as mate_policy
+from .opening_public_pawn_endgame_policy import policy as pawn_endgame_policy
 from .opening_public_pawn_policy import policy as pawn_activity_policy
 from .opening_public_pin_policy import policy as pin_policy
 from .opening_public_prevention_policy import prevention
@@ -31,6 +32,7 @@ def choose(base, full, kind, window):
         "major_mate": major_mate_policy,
         "pin": pin_policy,
         "pawn_activity": pawn_activity_policy,
+        "pawn_endgame": pawn_endgame_policy,
         "rook_file": rook_file_policy,
         "short_mate": short_mate_policy,
         "back_rank": back_rank_policy,
@@ -52,3 +54,9 @@ def select(base, root, subject, deadline, kind, window):
         return combined(base), None
     full = full_bound(root, subject, deadline)
     return choose(base, full, kind, window), full
+
+
+def validate_window(kind, window):
+    allowed = {"pawn_endgame": {"terminal"}}.get(kind, {"initial", "continuation"})
+    if window not in allowed:
+        raise ValueError("invalid fork window")

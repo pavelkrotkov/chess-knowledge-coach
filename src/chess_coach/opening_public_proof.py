@@ -48,6 +48,7 @@ def prepare(
     pawn_activity=False,
     major_mate=False,
     rook_file=False,
+    pawn_endgame=False,
     mate_defense=False,
 ):
     kind = normalize(
@@ -70,6 +71,7 @@ def prepare(
         pawn_activity=pawn_activity,
         major_mate=major_mate,
         rook_file=rook_file,
+        pawn_endgame=pawn_endgame,
     )
     kind = select_mate_defense(kind, mate_defense, fork_window)
     pv_mode = kind in {"capture_pv", "defense_pv"}
@@ -114,6 +116,11 @@ def prepare(
 
         def recheck():
             # The source can change during record checks, so confirm it last.
+            if kind == "pawn_endgame":
+                from .pawn_tables import verified_manifest
+
+                if verified_manifest() is None:
+                    raise ValueError("pawn proof resources changed")
             if pv_mode:
                 verify_capture_pv(index, identity, result, deadline)
             confirm(
