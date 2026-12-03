@@ -1,0 +1,23 @@
+<h3>Prepared public rook-file comparisons</h3>
+<p>These comparisons describe legal local possibilities from one recorded position. A capture is not a forced reply; later tactics, compensation, overall safety and the better move are not established.</p>
+{% if prepared and prepared.rook_file_policy is defined %}
+<p>The initial window covers up to {{ prepared.rook_file_policy.positions }} plies and {{ prepared.rook_file_policy.games_per_branch }} independent games per branch. Only one selected legal alternative is checked per comparison; other alternatives, uninspected positions and later play remain unknown.</p>
+{% for label, branch in (("Played", prepared.branches.played), ("Alternative", prepared.branches.alternative)) %}
+<section><h4>{{ label }} branch</h4>
+{% if branch.eligible is none %}<p>Matching context or preparation is unavailable; counts are unknown.</p>{% else %}
+<p>Eligible: {{ branch.eligible }}; excluded by nominal context: {{ branch.excluded_context }}; unknown context: {{ branch.unknown_context }}; selected: {{ branch.selected }}; analyzed: {{ branch.analyzed }}; with observed rook entry geometry: {{ branch.applicable }}; with a supported example: {{ branch.supported }}; unsupported: {{ branch.unsupported }}; censored: {{ branch.censored }}; ended before the window: {{ branch.ended_before_window }}; preparation incomplete: {{ branch.preparation_incomplete }}{% if branch.interrupted %}; preparation was interrupted{% endif %}. Counts can overlap. Exchange nodes used: {{ branch.exchange_nodes }}.</p>
+{% if branch.example %}
+{% set proof = branch.example.proof %}
+<p><a href="{{ branch.example.source }}">Public example</a>, record {{ branch.example.record }}, ply {{ branch.example.ply }}. {{ branch.example.side_to_move|capitalize }} was to move; the recorded move was {{ branch.example.recorded_san }}. The tracked rook started on {{ proof.rook }}.</p>
+{% for root_label, root in (("Entry", proof.entry), ("Alternative", proof.alternative)) %}
+<p>{{ root_label }}: {{ root.san }} ({{ root.uci }}).
+{% if root.rook_square is defined %}The tracked rook is on {{ root.rook_square }}; file: {{ root.file or "neither open nor half-open" }}; enemy half: {{ "yes" if root.enemy_half else "no" }}.
+{% if root.captures is none %}Immediate captures of this rook could not be resolved. {% elif root.captures %}{% for capture in root.captures %}The opponent may play {{ capture.san }} ({{ capture.uci }}), with a bounded exchange gain of {{ capture.gain }} for {{ capture.beneficiary }}. {% endfor %}{% else %}No immediate legal capture of this rook was found in the completed check. {% endif %}
+{% if root.activity.status == "supported" %}After the specifically named reply {{ root.activity.reply_uci }}, the rook may play {{ root.activity.capture_san }} ({{ root.activity.capture_uci }}), with a bounded exchange gain of {{ root.activity.gain }} for {{ root.activity.beneficiary }}.{% elif root.activity.status == "unavailable" %}Conditional activity after the named reply is unavailable.{% else %}After the named reply {{ root.activity.reply_uci }}, no supported conditional rook capture was found in the completed check.{% endif %}
+{% else %}This alternative's rook identity or immediate consequences are unavailable.{% endif %}</p>
+{% endfor %}
+<p>Each gain is measured from its stated post-root capture, not the total value of either root. Exchange checks cover recaptures on one square, up to {{ prepared.rook_file_policy.exchange_plies }} plies and {{ prepared.rook_file_policy.exchange_nodes_per_game }} shared nodes per game, including verification.</p>
+{% else %}<p>No supported example is available in the completed checks; unsearched or unresolved positions remain unknown.</p>{% endif %}
+{% endif %}</section>{% endfor %}
+<p>Source: <a href="{{ prepared.reference.source_archive }}">public rated-game archive</a>, <a href="{{ prepared.reference.license_url }}">{{ prepared.reference.license }}</a>.</p>
+{% else %}<p>No current rook-file preparation is available for this pair. Coverage is unknown; preparation is an offline action.</p>{% endif %}

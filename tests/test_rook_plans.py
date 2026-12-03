@@ -145,3 +145,290 @@ def test_worker_review_recurrence_browser_and_currentness(tmp_path, monkeypatch)
     assert changed["processed"] == 1
     assert inspect_evidence(db, evidence_id)["review_status"] == "accepted"
     assert inspect_evidence(db, evidence_id)["lifecycle_status"] == "superseded"
+    _public_rook_index_workflow(tmp_path, monkeypatch)
+
+
+def _public_rook_index_workflow(tmp_path, monkeypatch):
+    """Qualify White and Black rook witnesses from isolated indexed histories."""
+    import base64
+    import contextlib
+    import hashlib
+    import io
+    import json
+    import random
+    import subprocess
+    import time
+    from copy import deepcopy
+
+    import httpx
+    import pytest
+
+    import chess_coach.mastery as mastery
+    import chess_coach.objective_worker as objective_worker
+    import chess_coach.opening_public_rook_compare as rook_compare
+    import chess_coach.opening_public_rook_scan as rook_scan
+    import chess_coach.ops_opening_profile as profile_cli
+    from chess_coach.opening_classification import classify_game
+    from chess_coach.opening_full_history_build import build as build_history
+    from chess_coach.opening_public_rook_compare import compare, verify
+    from chess_coach.opening_public_rook_exchange import Limit
+    from chess_coach.opening_recent_acquire import acquire
+    from chess_coach.opening_recent_index import build as build_recent
+    from chess_coach.opening_recent_source import PREFIX_BYTES, PREFIX_NAME
+    from chess_coach.opening_snapshot import SOURCE, VERSION, import_snapshot
+
+    histories = (
+        ("a4 e6 Ra3 g5 c4 b5 cxb5 Nf6 Rc3 a6 Rc5 d6 Rxg5", "white", "e2e4"),
+        ("b3 a5 e3 Ra6 g4 c5 b4 cxb4 Nf3 Rc6 a3 Rc4 d3 Rxg4", "black", "d7d5"),
+    )
+
+    def game(moves, white, black):
+        board = chess.Board()
+        for san in moves.split():
+            board.push_san(san)
+        result = chess.pgn.Game.from_board(board)
+        result.headers.update(
+            Event="Rated Blitz game",
+            White=white,
+            Black=black,
+            Result="1-0",
+            Date="2026.10.01",
+            UTCDate="2026.10.01",
+            UTCTime="12:06:00",
+            TimeControl="600+0",
+            WhiteElo="1700",
+            BlackElo="1650",
+        )
+        return board, result
+
+    root = tmp_path / "public-rook-file"
+    planning, data = root / ".runtime" / "planning", root / ".runtime" / "data"
+    planning.mkdir(parents=True, mode=0o700)
+    data.mkdir(mode=0o700)
+    db_path = data / "synthetic.sqlite"
+    with monkeypatch.context() as patch:
+        patch.delenv("CHESS_SCHEMA_COMPAT", raising=False)
+        db = Database(db_path)
+        db.initialize()
+        import_snapshot(db)
+        decisions = []
+        public = []
+        for index, (moves, color, alternative) in enumerate(histories):
+            board, owned = game(
+                moves,
+                "learner" if color == "white" else "synthetic peer",
+                "learner" if color == "black" else "synthetic peer",
+            )
+            ingest_pgn(db, str(owned))
+            game_id = db.connection.execute("SELECT max(id) FROM games").fetchone()[0]
+            ply = 1 if color == "white" else 2
+            position_id = db.connection.execute(
+                "SELECT id FROM positions WHERE game_id=? AND ply=?", (game_id, ply)
+            ).fetchone()[0]
+            classify_game(db, game_id, version=VERSION, source_url=SOURCE)
+            decisions.append((game_id, position_id, alternative, board))
+            _, sample = game(moves, f"Reference {index}", f"Peer {index}")
+            public.append(str(sample))
+        for index, moves in enumerate(("e4 e5", "b3 d5")):
+            _, sample = game(moves, f"Other {index}", f"Opponent {index}")
+            public.append(str(sample))
+        db.close()
+        before = hashlib.sha256(db_path.read_bytes()).hexdigest()
+        noise = base64.b64encode(random.Random(800).randbytes(1_400_000)).decode()
+        compressed = subprocess.run(
+            ["/usr/bin/zstd", "-q", "-c"],
+            input=("\n\n".join(public) + "\n\n{" + noise).encode(),
+            stdout=subprocess.PIPE,
+            check=True,
+        ).stdout
+        assert len(compressed) > PREFIX_BYTES
+        prefix = compressed[:PREFIX_BYTES]
+
+        def response(request):
+            return httpx.Response(
+                206,
+                headers={
+                    "Content-Range": f"bytes 0-{PREFIX_BYTES - 1}/{PREFIX_BYTES * 2}",
+                    "Content-Length": str(PREFIX_BYTES),
+                    "ETag": '"synthetic-rook-file"',
+                },
+                content=prefix,
+                request=request,
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(response)) as client:
+            acquire(root, "learner", client=client)
+        assert build_recent(root, "learner")["accepted"] == 4
+        assert build_history(root, "learner")["accepted"] == 4
+        patch.setenv("CHESS_DB", str(db_path))
+        patch.setenv("CHESS_SUBJECT", "learner")
+        cases = (
+            ("c3c5", "f8c5", "d7d6", "c5g5"),
+            ("c6c4", "f1c4", "d2d3", "c4g4"),
+        )
+        for (game_id, position_id, alternative, board), expected in zip(
+            decisions, cases, strict=True
+        ):
+            args = [
+                "opening-profile",
+                "--project-root",
+                str(root),
+                "--game-id",
+                str(game_id),
+                "--position-id",
+                str(position_id),
+                "--alternative",
+                alternative,
+                "--reference",
+                "recent",
+                "--proof-kind",
+                "rook_file",
+            ]
+            patch.setattr(sys, "argv", args)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                profile_cli.main()
+            assert json.loads(output.getvalue())["public_preparation"] is None
+
+            patch.setattr(sys, "argv", [*args, "--prepare-public"])
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                profile_cli.main()
+            prepared = json.loads(output.getvalue())
+            assert prepared["version"] == "public-opening-rook-file-v1"
+            assert prepared["rook_file_policy"]["exchange_nodes_per_game"] == 64
+            assert prepared["branches"]["played"]["selected"] >= 1
+            assert prepared["branches"]["alternative"]["selected"] >= 1
+            assert prepared["branches"]["alternative"]["example"] is None
+            witness = prepared["branches"]["played"]["example"]
+            assert witness is not None
+            proof = witness["proof"]
+            assert proof["entry"]["uci"] == expected[0]
+            assert proof["entry"]["file"] == "half-open"
+            assert proof["alternative"]["uci"] == ("c3a3" if expected[0] == "c3c5" else "c6a6")
+            assert any(
+                move["uci"] == expected[1] and move["gain"] > 0
+                for move in proof["entry"]["captures"]
+            )
+            activity = proof["entry"]["activity"]
+            assert activity["status"] == "supported"
+            assert (activity["reply_uci"], activity["capture_uci"], activity["gain"]) == (
+                expected[2],
+                expected[3],
+                1,
+            )
+            moves = [move.uci() for move in board.move_stack]
+            original_fen = board.fen(en_passant="fen")
+            original_moves = moves.copy()
+            source_root = chess.Board()
+            for uci in moves[: witness["ply"] - 1]:
+                source_root.push_uci(uci)
+            other = source_root.parse_uci(proof["alternative"]["uci"])
+            assert other in source_root.legal_moves and other.uci() != proof["entry"]["uci"]
+            assert source_root.piece_at(chess.parse_square(proof["rook"])) == chess.Piece(
+                chess.ROOK, source_root.turn
+            )
+            beneficiary = "white" if source_root.turn else "black"
+            opponent = "black" if source_root.turn else "white"
+            assert witness["side_to_move"] == activity["beneficiary"] == beneficiary
+            assert all(capture["beneficiary"] == opponent for capture in proof["entry"]["captures"])
+            assert proof["version"] == "public-opening-rook-file-v1"
+            assert proof["ply"] == witness["ply"]
+            with pytest.raises(Limit):
+                verify(moves, witness["ply"], proof["frontier"], proof, [0], 0)
+            assert verify(
+                moves, witness["ply"], proof["frontier"], proof, [0], time.monotonic() + 10
+            )
+            bounded = compare(moves, witness["ply"], witness["ply"], [0], time.monotonic() + 10)
+            assert bounded is not None
+            assert bounded["entry"]["activity"]["status"] == "unavailable"
+            assert not verify(["e2e4"], 1, 1, None, [0], time.monotonic() + 10)
+            changed_history = moves.copy()
+            first, second = (1, 3) if moves[0] == "a2a4" else (0, 2)
+            changed_history[first], changed_history[second] = (
+                changed_history[second],
+                changed_history[first],
+            )
+            transposed = chess.Board()
+            for uci in changed_history[: witness["ply"] - 1]:
+                transposed.push_uci(uci)
+            assert transposed.fen(en_passant="fen") == source_root.fen(en_passant="fen")
+            assert not verify(
+                changed_history,
+                witness["ply"],
+                proof["frontier"],
+                proof,
+                [0],
+                time.monotonic() + 10,
+            )
+            assert board.fen(en_passant="fen") == original_fen and moves == original_moves
+            altered = deepcopy(proof)
+            altered["entry"]["captures"][0]["gain"] += 1
+            assert not verify(
+                moves, witness["ply"], proof["frontier"], altered, [0], time.monotonic() + 10
+            )
+
+            def forbidden(*_args, **_kwargs):
+                raise AssertionError("proof, engine, provider, or learning on private read")
+
+            with patch.context() as read:
+                read.setattr(rook_scan, "compare", forbidden)
+                read.setattr(rook_compare, "verify", forbidden)
+                read.setattr(chess.engine.SimpleEngine, "popen_uci", forbidden)
+                read.setattr(httpx.Client, "send", forbidden)
+                read.setattr(mastery, "update_mastery", forbidden)
+                read.setattr(objective_worker, "process", forbidden)
+                read.setattr(sys, "argv", args)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    profile_cli.main()
+                shown = json.loads(output.getvalue())["public_preparation"]
+                assert shown["rook_file_status"] == "prepared"
+                assert shown["branches"]["played"]["example"] == witness
+                app = create_app(
+                    db_path=db_path,
+                    project_root=root,
+                    subject="learner",
+                    actor="fixture",
+                    corpus="test",
+                    login="fixture",
+                    origin="https://coach.invalid",
+                )
+                client = app.test_client()
+                route = f"/repertoire/games/{game_id}/openings/{position_id}/profile"
+                assert client.get(route, base_url="https://coach.invalid").status_code == 403
+                query = {
+                    "reference": "recent",
+                    "alternative": alternative,
+                    "proof_kind": "rook_file",
+                }
+                page = client.get(
+                    route,
+                    query_string=query,
+                    base_url="https://coach.invalid",
+                    headers={"Tailscale-User-Login": "fixture"},
+                )
+                assert page.status_code == 200
+                assert b"no-store" in page.headers["Cache-Control"].encode()
+                assert b"Prepared public rook-file comparisons" in page.data
+                assert b"Public example" in page.data
+                assert b"not a forced reply" in page.data
+                prefix_path = planning / PREFIX_NAME
+                original = prefix_path.read_bytes()
+                prefix_path.chmod(0o600)
+                try:
+                    with prefix_path.open("r+b") as stream:
+                        stream.write(bytes([original[0] ^ 1]))
+                    stale = client.get(
+                        route,
+                        query_string=query,
+                        base_url="https://coach.invalid",
+                        headers={"Tailscale-User-Login": "fixture"},
+                    )
+                    assert stale.status_code == 200
+                    assert b"No current rook-file preparation" in stale.data
+                finally:
+                    with prefix_path.open("r+b") as stream:
+                        stream.write(original[:1])
+                    prefix_path.chmod(0o400)
+        assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before

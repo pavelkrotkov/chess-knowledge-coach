@@ -95,6 +95,7 @@ def prepare_public(
     pin=False,
     pawn_activity=False,
     major_mate=False,
+    rook_file=False,
 ):
     from .opening_public_proof import prepare
 
@@ -124,4 +125,5 @@ def prepare_public(
             pin=pin,
             pawn_activity=pawn_activity,
             major_mate=major_mate,
+            rook_file=rook_file,
         )

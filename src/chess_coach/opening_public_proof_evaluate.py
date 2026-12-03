@@ -11,6 +11,7 @@ from .opening_public_pawn_activity import evaluate as pawn_activity_evaluate
 from .opening_public_pin import evaluate as pin_evaluate
 from .opening_public_prevention import evaluate as prevention_evaluate
 from .opening_public_proof_prepare import branches
+from .opening_public_rook_activity import evaluate as rook_file_evaluate
 from .opening_public_short_mate import evaluate as short_mate_evaluate
 from .opening_public_skewer import evaluate as skewer_evaluate
 
@@ -33,6 +34,7 @@ def evaluate(index, base, identity, full, start, deadline):
         ("major_mate", major_mate_evaluate),
         ("pin", pin_evaluate),
         ("pawn_activity", pawn_activity_evaluate),
+        ("rook_file", rook_file_evaluate),
         ("prevention", prevention_evaluate),
     ):
         if kind in identity["policy"]:

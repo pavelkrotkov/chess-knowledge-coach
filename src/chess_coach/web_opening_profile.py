@@ -38,6 +38,7 @@ def _reference_options():
             "mate",
             "pin",
             "pawn_activity",
+            "rook_file",
             "major_mate",
             "short_mate",
             "back_rank",

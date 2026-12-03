@@ -15,6 +15,7 @@ from .opening_public_prevention_policy import prevention
 from .opening_public_proof_evaluate import evaluate as evaluate
 from .opening_public_proof_versions import combined, continuation
 from .opening_public_protection_policy import protection
+from .opening_public_rook_policy import policy as rook_file_policy
 from .opening_public_short_mate_policy import policy as short_mate_policy
 from .opening_public_skewer_policy import policy as skewer_policy
 
@@ -28,6 +29,7 @@ def choose(base, full, kind, window):
         "major_mate": major_mate_policy,
         "pin": pin_policy,
         "pawn_activity": pawn_activity_policy,
+        "rook_file": rook_file_policy,
         "short_mate": short_mate_policy,
         "back_rank": back_rank_policy,
         "created_backrank": created_backrank_policy,

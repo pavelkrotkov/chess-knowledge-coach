@@ -21,10 +21,12 @@ def normalize(
     pin=False,
     pawn_activity=False,
     major_mate=False,
+    rook_file=False,
 ):
     if mate and any((protection, capture_pv, defense_pv)):
         raise ValueError("invalid mate selection")
     choices = (
+        (rook_file, "rook_file"),
         (major_mate, "major_mate"),
         (pawn_activity, "pawn_activity"),
         (anchored_backrank, "anchored_backrank"),
@@ -45,6 +47,26 @@ def normalize(
     )
     kind = next((name for enabled, name in choices if enabled), "capture")
     invalid = {
+        "rook_file": (
+            forks,
+            prevent,
+            protection,
+            capture_pv,
+            defense_pv,
+            mate,
+            short_mate,
+            back_rank,
+            skewer,
+            double_mate,
+            discovery_material,
+            discovery_opportunity,
+            created_backrank,
+            anchored_backrank,
+            pin,
+            pawn_activity,
+            major_mate,
+            window != "initial",
+        ),
         "major_mate": (
             forks,
             prevent,
@@ -207,6 +229,7 @@ def normalize(
         ),
     }
     messages = {
+        "rook_file": "invalid rook file selection",
         "major_mate": "invalid major-piece mate selection",
         "pawn_activity": "invalid pawn activity selection",
         "anchored_backrank": "invalid anchored back-rank defense selection",

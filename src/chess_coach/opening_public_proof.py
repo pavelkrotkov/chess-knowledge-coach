@@ -46,6 +46,7 @@ def prepare(
     pin=False,
     pawn_activity=False,
     major_mate=False,
+    rook_file=False,
 ):
     kind = normalize(
         forks,
@@ -66,6 +67,7 @@ def prepare(
         pin=pin,
         pawn_activity=pawn_activity,
         major_mate=major_mate,
+        rook_file=rook_file,
     )
     pv_mode = kind in {"capture_pv", "defense_pv"}
     start = time.monotonic()
