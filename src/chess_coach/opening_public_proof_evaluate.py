@@ -1,7 +1,11 @@
 """Execute the selected bounded public proof and branch coverage."""
 
+from functools import partial
+
 from .opening_public_back_rank import evaluate as back_rank_evaluate
 from .opening_public_created_backrank import evaluate as created_backrank_evaluate
+from .opening_public_discovery_defense import evaluate as discovery_defense_evaluate
+from .opening_public_discovery_defense_policy import MATE, MATERIAL
 from .opening_public_discovery_mate import evaluate as discovery_mate_evaluate
 from .opening_public_discovery_material import branch as discovery_material_branch
 from .opening_public_double_mate import evaluate as double_mate_evaluate
@@ -32,6 +36,8 @@ def evaluate(index, base, identity, full, start, deadline):
     for kind, handler in (
         ("double_mate", double_mate_evaluate),
         ("discovery_mate", discovery_mate_evaluate),
+        (MATERIAL, partial(discovery_defense_evaluate, family=MATERIAL)),
+        (MATE, partial(discovery_defense_evaluate, family=MATE)),
         ("skewer", skewer_evaluate),
         ("skewer_prevention", skewer_prevention_evaluate),
         ("back_rank", back_rank_evaluate),

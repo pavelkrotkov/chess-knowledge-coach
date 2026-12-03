@@ -87,6 +87,7 @@ def make_game(path, monkeypatch):
 
 def test_source_worker_lesson_practice_and_review(tmp_path, monkeypatch):
     _recorded_public_material_workflow(tmp_path, monkeypatch)
+    _public_discovery_defense_workflow(tmp_path, monkeypatch)
     _recent_defense_workflow(monkeypatch)
     path = tmp_path / "discovery.sqlite"
     db, config = make_game(path, monkeypatch)
@@ -1657,3 +1658,444 @@ def _recent_defense_workflow(monkeypatch):
         ).fetchone()[0]
         assert dict(load(db, LEARNER)["positions"])[game_id] == before.get(game_id, 0)
     db.close()
+
+
+def _public_discovery_defense_workflow(tmp_path, monkeypatch):
+    """Read both success families from distinct, source-bound original histories."""
+    import base64
+    import contextlib
+    import hashlib
+    import io
+    import random
+    import sqlite3
+    import subprocess
+    import time
+    from types import SimpleNamespace
+
+    import httpx
+
+    import chess_coach.mastery as mastery
+    import chess_coach.objective_worker as objective_worker
+    import chess_coach.opening_public_discovery_defense_game as defense_game
+    import chess_coach.opening_public_discovery_defense_kernel as kernel
+    import chess_coach.opening_public_discovery_defense_scan as defense_scan
+    import chess_coach.opening_public_proof_evaluate as proof_evaluate
+    import chess_coach.opening_public_skewer_prevention_output as output_module
+    import chess_coach.ops_opening_profile as profile_cli
+    from chess_coach.fact_fingerprint import canonical, digest
+    from chess_coach.objective_short_history import history_hash
+    from chess_coach.opening_classification import classify_game
+    from chess_coach.opening_full_history_build import build as build_history
+    from chess_coach.opening_profile_cli_db import private_database
+    from chess_coach.opening_public_discovery_defense_policy import policy
+    from chess_coach.opening_public_fork_later import bound
+    from chess_coach.opening_public_proof_coverage import _selected
+    from chess_coach.opening_public_proof_source import binding
+    from chess_coach.opening_recent_acquire import acquire
+    from chess_coach.opening_recent_index import build as build_recent
+    from chess_coach.opening_recent_source import PREFIX_BYTES, PREFIX_NAME
+    from chess_coach.opening_snapshot import SOURCE, VERSION, import_snapshot
+    from chess_coach.opening_storage import position_key
+    from chess_coach.style_schedule_budget import history_budget
+
+    histories = (
+        "e4 e5 Nf3 Nc6 Bc4 Bc5 O-O d6 d3 Nf6 c3 Nd4 Nh4 O-O Bb5 a6 f4 a5 Qe2 Ng4 Qf2 h6 Qg3",
+        "Nf3 e5 e4 Nc6 Bc4 Bc5 O-O d6 d3 Nf6 c3 Nd4 Nh4 O-O Bb5 a6 f4 a5 Qe2 Ng4 Qf2 h6 Qg3",
+        "f3 e5 g4 Nf6 a3 Nh5 a4 Ng3 b3 Qh4 e3 Ne4+ Ke2",
+        "a3 e5 f3 Nf6 g4 Nh5 a4 Ng3 b3 Qh4 e3 Ne4+ Ke2",
+    )
+    games = []
+    for number, line in enumerate(histories):
+        board = chess.Board()
+        for san in line.split():
+            board.push_san(san)
+        game = chess.pgn.Game.from_board(board)
+        game.headers.update(
+            Event="Rated Blitz game",
+            White=f"Peer {number}",
+            Black=f"Reference {number}",
+            Result="1-0",
+            Date="2026.10.01",
+            UTCDate="2026.10.01",
+            UTCTime="12:06:00",
+            TimeControl="600+0",
+            WhiteElo="1650",
+            BlackElo="1700",
+        )
+        games.append((game, [move.uci() for move in board.move_stack]))
+
+    root = tmp_path / "public-discovery-defense"
+    planning, data = root / ".runtime" / "planning", root / ".runtime" / "data"
+    planning.mkdir(parents=True, mode=0o700)
+    data.mkdir(mode=0o700)
+    db_path = data / "synthetic.sqlite"
+    with monkeypatch.context() as patch:
+        patch.delenv("CHESS_SCHEMA_COMPAT", raising=False)
+        db = Database(db_path)
+        db.initialize()
+        import_snapshot(db)
+        positions = []
+        for index in (0, 2):
+            owned = games[index][0]
+            saved = owned.headers["White"]
+            owned.headers["White"] = "learner"
+            ingest_pgn(db, str(owned))
+            owned.headers["White"] = saved
+            game_id = db.connection.execute("SELECT max(id) FROM games").fetchone()[0]
+            position_id = db.connection.execute(
+                "SELECT id FROM positions WHERE game_id=? AND ply=1", (game_id,)
+            ).fetchone()[0]
+            classify_game(db, game_id, version=VERSION, source_url=SOURCE)
+            positions.append((game_id, position_id))
+        db.close()
+        before = hashlib.sha256(db_path.read_bytes()).hexdigest()
+        text = "\n\n".join(str(game) for game, _ in games)
+        noise = base64.b64encode(random.Random(796).randbytes(1_400_000)).decode()
+        compressed = subprocess.run(
+            ["/usr/bin/zstd", "-q", "-c"],
+            input=(text + "\n\n{" + noise).encode(),
+            stdout=subprocess.PIPE,
+            check=True,
+        ).stdout
+        assert len(compressed) > PREFIX_BYTES
+        prefix = compressed[:PREFIX_BYTES]
+
+        def response(request):
+            return httpx.Response(
+                206,
+                headers={
+                    "Content-Range": f"bytes 0-{PREFIX_BYTES - 1}/{PREFIX_BYTES * 2}",
+                    "Content-Length": str(PREFIX_BYTES),
+                    "ETag": '"synthetic-discovery-defense"',
+                },
+                content=prefix,
+                request=request,
+            )
+
+        with httpx.Client(transport=httpx.MockTransport(response)) as client:
+            acquire(root, "learner", client=client)
+        assert build_recent(root, "learner")["accepted"] == 4
+        assert build_history(root, "learner")["accepted"] == 4
+        patch.setenv("CHESS_DB", str(db_path))
+        patch.setenv("CHESS_SUBJECT", "learner")
+        prepared_cases = []
+        cases = (
+            ("discovery_material_prevention", positions[0], "g1f3", 0, "f2g3"),
+            ("discovery_mate_prevention", positions[1], "a2a3", 2, "e2e3"),
+        )
+        for family, (game_id, position_id), alternative, offset, defense in cases:
+            args = [
+                "opening-profile",
+                "--project-root",
+                str(root),
+                "--game-id",
+                str(game_id),
+                "--position-id",
+                str(position_id),
+                "--alternative",
+                alternative,
+                "--reference",
+                "recent",
+                "--proof-kind",
+                family,
+            ]
+            patch.setattr(sys, "argv", args)
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                profile_cli.main()
+            assert json.loads(output.getvalue())["public_preparation"] is None
+            patch.setattr(sys, "argv", [*args, "--prepare-public"])
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output):
+                profile_cli.main()
+            prepared = json.loads(output.getvalue())
+            assert prepared[family + "_policy"]["observer_seconds"] == 1.0
+            assert prepared[family + "_policy"]["probe_moves"] == 128
+            assert prepared[family + "_policy"]["nominations"] == 16
+            assert prepared[family + "_policy"]["witness_moves"] == 64
+            assert prepared[family + "_policy"]["defense_verifier"] == (
+                "immediate-mate-defense-verifier-v1"
+            )
+            assert prepared[family + "_policy"]["defense_nodes"] == 100
+            assert prepared[family + "_policy"]["defense_reply_limit"] == 100
+            assert prepared[family + "_policy"]["discovery_reply_limit"] == 64
+            assert prepared[family + "_policy"]["capture_reply_limit"] == 64
+            assert prepared[family + "_policy"]["exchange_nodes"] == 64
+            assert prepared[family + "_policy"]["exchange_plies"] == 6
+            assert prepared[family + "_policy"]["minimum_gain"] == 3
+            assert len(output.getvalue().encode()) <= 128 * 1024
+            for label, (_, moves) in zip(
+                ("played", "alternative"), games[offset : offset + 2], strict=True
+            ):
+                branch = prepared["branches"][label]
+                assert branch["supported"] == 1
+                example = branch["example"]
+                board = chess.Board()
+                for uci in moves[: example["ply"] - 1]:
+                    board.push_uci(uci)
+                assert example["recorded_uci"] == defense
+                assert example["history_hash"] == history_hash(board)
+                assert example["full_history_sha256"] == digest(canonical(moves))
+                proof = example["certificate"]
+                assert proof["outcome"] == "success" and proof["played"]["move"] == defense
+                assert proof["witness"]["move"] != defense
+                witness = board.copy(stack=True)
+                witness.push_uci(proof["witness"]["move"])
+                attack = witness.parse_uci(proof["threat"]["move"])
+                assert attack in witness.legal_moves
+                if family == "discovery_mate_prevention":
+                    witness.push(attack)
+                    assert witness.is_checkmate()
+                else:
+                    assert proof["target_origin"] == "f2"
+                    assert proof["threat"]["slider"] == "c5"
+                    assert proof["threat"]["target"] == "f2"
+                    assert not proof["threat"]["mate"]
+                actual = board.copy(stack=True)
+                actual.push_uci(defense)
+                assert (
+                    sorted(move.uci() for move in actual.legal_moves)
+                    == proof["defense"]["legal_replies"]
+                )
+                if family == "discovery_material_prevention":
+                    assert actual.piece_at(chess.G3) == board.piece_at(chess.F2)
+                    assert not any(
+                        actual.is_capture(reply) and reply.to_square == chess.G3
+                        for reply in actual.legal_moves
+                    )
+                observer = (
+                    kernel.material if family == "discovery_material_prevention" else kernel.mate
+                )
+                assert observer(board, defense, started=time.monotonic() - 2)["reason"] == (
+                    "proof_deadline_exhausted"
+                )
+                for reply in actual.legal_moves:
+                    after = actual.copy(stack=True)
+                    after.push(reply)
+                    assert not after.is_checkmate()
+            prepared_cases.append((family, args, prepared))
+
+        # Real indexed histories distinguish no nomination from incomplete work.
+        deadline = time.monotonic() + 30
+        with private_database(root, "learner", database=db_path) as read_db:
+            with history_budget(deadline=deadline):
+                base, _ = binding(read_db, root, "learner", *positions[0], "g1f3", deadline)
+            full = bound(root, "learner", deadline)
+        selected = policy(base, full[1], "initial", "discovery_material_prevention")
+        selected = {**selected, "index_sha256": full[1]}
+        with sqlite3.connect(full[0][0].as_uri() + "?mode=ro&immutable=1", uri=True) as index:
+            rows, _ = _selected(index, selected, base["source"]["played"], deadline)
+            assert rows
+            with patch.context() as no_nomination:
+                no_nomination.setattr(defense_scan, "qualify", lambda *_args: (None, None))
+                complete = defense_game.inspect(
+                    index,
+                    rows[0],
+                    selected,
+                    base["source"]["played"],
+                    "discovery_material_prevention",
+                    deadline,
+                )
+            assert complete["analyzed"] == 1 and complete["unsupported"] == 1
+            assert complete["no_nomination"] > 0 and not complete["preparation_incomplete"]
+            with patch.context() as unresolved:
+                unresolved.setattr(
+                    defense_scan, "qualify", lambda *_args: (None, "observer_unresolved")
+                )
+                partial = defense_game.inspect(
+                    index,
+                    rows[0],
+                    selected,
+                    base["source"]["played"],
+                    "discovery_material_prevention",
+                    deadline,
+                )
+            assert partial["unresolved"] > 0 and partial["preparation_incomplete"] == 1
+            assert partial["unsupported"] == 0 and partial["example"] is None
+            with patch.context() as interrupted:
+
+                def stop(*_args):
+                    raise TimeoutError("fixture cutoff before first completion")
+
+                interrupted.setattr(defense_scan, "qualify", stop)
+                untouched = defense_game.inspect(
+                    index,
+                    rows[0],
+                    selected,
+                    base["source"]["played"],
+                    "discovery_material_prevention",
+                    deadline,
+                )
+            assert untouched["analyzed"] == 0 and untouched["unsupported"] == 0
+            assert untouched["preparation_incomplete"] == 1 and untouched["unfinished"] == 1
+
+        # Qg3 is only a narrow defense: the later Nf5+ threat is not hidden.
+        board = chess.Board()
+        for uci in games[0][1]:
+            board.push_uci(uci)
+        move = board.parse_uci("d4f5")
+        board.push(move)
+        assert board.is_check() and board.is_attacked_by(chess.BLACK, chess.G3)
+
+        # A missing history and an expired shared deadline remain unavailable.
+        saved = prepared_cases[0][2]["branches"]["played"]["example"]
+        board = chess.Board()
+        rows = []
+        for ply, uci in enumerate(games[0][1][: saved["ply"] - 1], 1):
+            move = board.parse_uci(uci)
+            rows.append((ply, position_key(board), uci, board.san(move)))
+            board.push(move)
+        recorded = board.parse_uci(saved["recorded_uci"])
+        unknown = board.copy(stack=False)
+        unknown.halfmove_clock = 7
+        result, reason = kernel.qualify(
+            unknown, recorded, "discovery_material_prevention", time.monotonic() + 20
+        )
+        assert result is None and reason == "history_or_position_unavailable"
+        with pytest.raises(TimeoutError):
+            kernel.qualify(board, recorded, "discovery_material_prevention", time.monotonic() - 1)
+
+        # Retain a real completed certificate if the next position is interrupted.
+        original = defense_scan.qualify
+        armed = {"value": False}
+
+        def expire_after_real(*arguments):
+            if armed["value"]:
+                raise TimeoutError("fixture deadline after checked proof")
+            value = original(*arguments)
+            armed["value"] = value[0] is not None
+            return value
+
+        attribution = {key: saved[key] for key in ("source", "record", "record_hash")}
+        with patch.context() as interrupted:
+            interrupted.setattr(defense_scan, "qualify", expire_after_real)
+            partial = defense_scan.scan(
+                [(saved["ply"], board, recorded), (saved["ply"], board, recorded)],
+                attribution,
+                saved["source_identity"],
+                games[0][1],
+                rows,
+                "discovery_material_prevention",
+                time.monotonic() + 20,
+            )
+        assert armed["value"] and partial["incomplete"] and partial["unfinished"] == 1
+        assert partial["example"]["certificate"] == saved["certificate"]
+
+        def forbidden(*_args, **_kwargs):
+            pytest.fail("proof, engine, provider, or learning on private read")
+
+        with patch.context() as read:
+            read.setattr(kernel, "material", forbidden)
+            read.setattr(kernel, "mate", forbidden)
+            read.setattr(kernel, "judge", forbidden)
+            read.setattr(proof_evaluate, "discovery_defense_evaluate", forbidden)
+            read.setattr(chess.engine.SimpleEngine, "popen_uci", forbidden)
+            read.setattr(httpx.Client, "send", forbidden)
+            read.setattr(mastery, "update_mastery", forbidden)
+            read.setattr(objective_worker, "process", forbidden)
+            app = create_app(
+                db_path=db_path,
+                project_root=root,
+                subject="learner",
+                actor="fixture",
+                corpus="test",
+                login="fixture",
+                origin="https://coach.invalid",
+            )
+            client = app.test_client()
+            for family, args, prepared in prepared_cases:
+                patch.setattr(sys, "argv", args)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    profile_cli.main()
+                shown = json.loads(output.getvalue())["public_preparation"]
+                assert shown["branches"] == prepared["branches"]
+                game_id = args[args.index("--game-id") + 1]
+                position_id = args[args.index("--position-id") + 1]
+                route = f"/repertoire/games/{game_id}/openings/{position_id}/profile"
+                assert client.get(route, base_url="https://coach.invalid").status_code == 403
+                page = client.get(
+                    route,
+                    query_string={
+                        "reference": "recent",
+                        "alternative": args[args.index("--alternative") + 1],
+                        "proof_kind": family,
+                    },
+                    base_url="https://coach.invalid",
+                    headers={"Tailscale-User-Login": "fixture"},
+                )
+                assert page.status_code == 200
+                assert page.data.count(b"Public source example") == 2
+                assert b"conditional witness" in page.data
+                assert len(page.data) <= 128 * 1024
+                real_encode = output_module.encode
+                with read.context() as late:
+
+                    def encode_late(*values, original=real_encode):
+                        result = original(*values)
+                        late.setattr(
+                            output_module, "time", SimpleNamespace(monotonic=lambda: float("inf"))
+                        )
+                        return result
+
+                    late.setattr(output_module, "encode", encode_late)
+                    output = io.StringIO()
+                    with (
+                        contextlib.redirect_stdout(output),
+                        pytest.raises(SystemExit, match="Opening profile unavailable"),
+                    ):
+                        profile_cli.main()
+                    assert output.getvalue() == ""
+                with read.context() as late:
+                    late.setattr(
+                        output_module, "time", SimpleNamespace(monotonic=lambda: float("inf"))
+                    )
+                    assert (
+                        client.get(
+                            route,
+                            query_string={
+                                "reference": "recent",
+                                "alternative": args[args.index("--alternative") + 1],
+                                "proof_kind": family,
+                            },
+                            base_url="https://coach.invalid",
+                            headers={"Tailscale-User-Login": "fixture"},
+                        ).status_code
+                        == 503
+                    )
+                with read.context() as bounded:
+                    bounded.setattr(output_module, "MAX_BYTES", 1)
+                    with pytest.raises(SystemExit, match="Opening profile unavailable"):
+                        profile_cli.main()
+                    assert (
+                        client.get(
+                            route,
+                            query_string={
+                                "reference": "recent",
+                                "alternative": args[args.index("--alternative") + 1],
+                                "proof_kind": family,
+                            },
+                            base_url="https://coach.invalid",
+                            headers={"Tailscale-User-Login": "fixture"},
+                        ).status_code
+                        == 413
+                    )
+            prefix_path = planning / PREFIX_NAME
+            original_prefix = prefix_path.read_bytes()
+            artifacts = set(planning.glob("opening-public-proof-*.json"))
+            prefix_path.chmod(0o600)
+            try:
+                with prefix_path.open("r+b") as stream:
+                    stream.write(bytes([original_prefix[0] ^ 1]))
+                patch.setattr(sys, "argv", prepared_cases[0][1])
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    profile_cli.main()
+                assert json.loads(output.getvalue())["public_preparation"] is None
+            finally:
+                with prefix_path.open("r+b") as stream:
+                    stream.write(original_prefix[:1])
+                prefix_path.chmod(0o400)
+            assert prefix_path.read_bytes() == original_prefix
+            assert set(planning.glob("opening-public-proof-*.json")) == artifacts
+        assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before

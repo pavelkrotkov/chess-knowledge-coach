@@ -33,6 +33,8 @@ def view(payload, legacy=None):
         ("skewer_prevention", "skewer_prevention"),
         ("double_mate", "double_mate"),
         ("discovery_mate", "discovery_mate"),
+        ("discovery_material_prevention", "discovery_material_prevention"),
+        ("discovery_mate_prevention", "discovery_mate_prevention"),
         ("discovery_material", "discovery_material"),
         ("discovery_opportunity", "discovery_opportunity"),
     ):
@@ -72,6 +74,8 @@ def requested(result, window, kind):
         "skewer_prevention",
         "double_mate",
         "discovery_mate",
+        "discovery_material_prevention",
+        "discovery_mate_prevention",
         "discovery_material",
         "discovery_opportunity",
     }:

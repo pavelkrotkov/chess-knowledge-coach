@@ -54,6 +54,8 @@ def _reference_options():
             "skewer_prevention",
             "double_mate",
             "discovery_mate",
+            "discovery_material_prevention",
+            "discovery_mate_prevention",
             "discovery_material",
             "discovery_opportunity",
         }

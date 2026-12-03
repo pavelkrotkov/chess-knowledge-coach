@@ -1,8 +1,12 @@
 """Select the versioned family policy for a bound public proof."""
 
+from functools import partial
+
 from .opening_public_back_rank_policy import policy as back_rank_policy
 from .opening_public_created_backrank_policy import anchored as anchored_backrank_policy
 from .opening_public_created_backrank_policy import policy as created_backrank_policy
+from .opening_public_discovery_defense_policy import MATE, MATERIAL
+from .opening_public_discovery_defense_policy import policy as discovery_defense_policy
 from .opening_public_discovery_mate_policy import policy as discovery_mate_policy
 from .opening_public_discovery_material_policy import opportunity as discovery_opportunity_policy
 from .opening_public_discovery_material_policy import policy as discovery_material_policy
@@ -45,6 +49,8 @@ def choose(base, full, kind, window):
         "skewer_prevention": skewer_prevention_policy,
         "double_mate": double_mate_policy,
         "discovery_mate": discovery_mate_policy,
+        MATERIAL: partial(discovery_defense_policy, family=MATERIAL),
+        MATE: partial(discovery_defense_policy, family=MATE),
         "discovery_material": discovery_material_policy,
         "discovery_opportunity": discovery_opportunity_policy,
     }[kind](base, full[1], window)
