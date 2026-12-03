@@ -22,6 +22,7 @@ def qualified(kind, value, full):
     families = {
         "mate",
         "mate_defense",
+        "forcing_response",
         "pin",
         "pawn_activity",
         "pawn_endgame",

@@ -5,6 +5,7 @@ import time
 from .fact_fingerprint import canonical, digest
 from .opening_public_capture_pv_current import verify as verify_capture_pv
 from .opening_public_capture_pv_session import prepare_selected as prepare_capture_pv
+from .opening_public_forcing_policy import select as select_forcing_response
 from .opening_public_proof_current import confirm
 from .opening_public_proof_files import publish
 from .opening_public_proof_read import view
@@ -50,6 +51,7 @@ def prepare(
     rook_file=False,
     pawn_endgame=False,
     mate_defense=False,
+    forcing_response=False,
 ):
     kind = normalize(
         forks,
@@ -58,7 +60,7 @@ def prepare(
         capture_pv,
         defense_pv,
         mate,
-        "initial" if mate_defense else fork_window,
+        "initial" if mate_defense or forcing_response else fork_window,
         short_mate=short_mate,
         back_rank=back_rank,
         skewer=skewer,
@@ -74,6 +76,7 @@ def prepare(
         pawn_endgame=pawn_endgame,
     )
     kind = select_mate_defense(kind, mate_defense, fork_window)
+    kind = select_forcing_response(kind, forcing_response, fork_window)
     pv_mode = kind in {"capture_pv", "defense_pv"}
     start = time.monotonic()
     deadline = start + SECONDS

@@ -4,6 +4,7 @@ from .opening_public_back_rank import evaluate as back_rank_evaluate
 from .opening_public_created_backrank import evaluate as created_backrank_evaluate
 from .opening_public_discovery_material import branch as discovery_material_branch
 from .opening_public_double_mate import evaluate as double_mate_evaluate
+from .opening_public_forcing import evaluate as forcing_response_evaluate
 from .opening_public_fork_later import branches as later_branches
 from .opening_public_major_mate import evaluate as major_mate_evaluate
 from .opening_public_mate import evaluate as mate_evaluate
@@ -34,6 +35,7 @@ def evaluate(index, base, identity, full, start, deadline):
         ("short_mate", short_mate_evaluate),
         ("mate", mate_evaluate),
         ("mate_defense", mate_defense_evaluate),
+        ("forcing_response", forcing_response_evaluate),
         ("major_mate", major_mate_evaluate),
         ("pin", pin_evaluate),
         ("pawn_activity", pawn_activity_evaluate),

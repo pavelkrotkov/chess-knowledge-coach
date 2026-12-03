@@ -13,6 +13,7 @@ def selected(directory, identity, root, subject, deadline, window, *, kind="fork
         "prevention",
         "mate",
         "mate_defense",
+        "forcing_response",
         "pin",
         "pawn_activity",
         "pawn_endgame",

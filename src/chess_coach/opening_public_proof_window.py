@@ -6,6 +6,7 @@ from .opening_public_created_backrank_policy import policy as created_backrank_p
 from .opening_public_discovery_material_policy import opportunity as discovery_opportunity_policy
 from .opening_public_discovery_material_policy import policy as discovery_material_policy
 from .opening_public_double_mate_policy import policy as double_mate_policy
+from .opening_public_forcing_policy import policy as forcing_response_policy
 from .opening_public_fork_later import bound as full_bound
 from .opening_public_major_mate_policy import policy as major_mate_policy
 from .opening_public_mate_defense import policy as mate_defense_policy
@@ -29,6 +30,7 @@ def choose(base, full, kind, window):
         "prevention": prevention,
         "mate": mate_policy,
         "mate_defense": mate_defense_policy,
+        "forcing_response": forcing_response_policy,
         "major_mate": major_mate_policy,
         "pin": pin_policy,
         "pawn_activity": pawn_activity_policy,
