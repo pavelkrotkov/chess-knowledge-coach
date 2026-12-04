@@ -88,6 +88,55 @@ def _records(db):
     )
 
 
+def _tree_failure(error):
+    trace = error.__traceback__
+    while trace is not None:
+        frame = trace.tb_frame
+        if (
+            frame.f_globals.get("__name__") == "chess_coach.style_projection_environment"
+            and frame.f_code.co_name == "check_tree"
+        ):
+            path = frame.f_locals.get("path")
+            directories = frame.f_locals.get("directories", ())
+            if path is not None and any(path == item[0] for item in directories):
+                return "tree_directory_pycache" if path.name == "__pycache__" else "tree_directory"
+            if path is not None:
+                return "tree_file_or_root"
+        trace = trace.tb_next
+    return "tree_unknown"
+
+
+def _diagnostic(error):
+    message = str(error)
+    if message == "projection source changed":
+        return _tree_failure(error)
+    return {
+        "opening selection changed": "selection_changed",
+        "opening captured source unavailable": "capture_unavailable",
+        "opening recommendation unavailable": "recommendation_unavailable",
+        "opening context changed": "context_changed",
+        "opening context check unavailable": "context_check_unavailable",
+        "request deadline reached": "deadline",
+        "projection slot changed": "projection_slot_changed",
+        "opening comparison source changed": "comparison_source_changed",
+    }.get(message, "other")
+
+
+def _trace(function, stage, result):
+    def call(*args, **kwargs):
+        try:
+            return function(*args, **kwargs)
+        except Exception as error:
+            try:
+                category = _diagnostic(error)
+            except Exception:
+                category = "unknown"
+            result.update(stage=stage, category=category)
+            raise
+
+    return call
+
+
 def _opening(payload, path, root):
     from chess_coach.web import create_app
 
@@ -100,13 +149,41 @@ def _opening(payload, path, root):
         login="fixture-login",
         origin="https://coach.invalid",
     )
+    import chess_coach.plan_page as plan_page
+    import chess_coach.web_views as web_views
+
     client = app.test_client()
-    response = client.get(
-        "/plan",
-        query_string={"opening": payload["choice"], "goal": "fork", "minutes": "5"},
-        base_url="https://coach.invalid",
-        headers={"Tailscale-User-Login": "fixture-login"},
+    trace = {"stage": "unknown", "category": "unknown"}
+    selected, daily, attach = (
+        plan_page.selected_context,
+        web_views.daily_plan,
+        plan_page.attach_context,
     )
+    plan_page.selected_context = _trace(selected, "preflight", trace)
+    web_views.daily_plan = _trace(daily, "plan", trace)
+    plan_page.attach_context = _trace(attach, "attach", trace)
+    try:
+        response = client.get(
+            "/plan",
+            query_string={"opening": payload["choice"], "goal": "fork", "minutes": "5"},
+            base_url="https://coach.invalid",
+            headers={"Tailscale-User-Login": "fixture-login"},
+        )
+    finally:
+        plan_page.selected_context, web_views.daily_plan, plan_page.attach_context = (
+            selected,
+            daily,
+            attach,
+        )
+    if response.status_code != 200:
+        print(
+            "opening-probe",
+            response.status_code,
+            trace["stage"],
+            trace["category"],
+            "no-bytecode" if sys.dont_write_bytecode else "bytecode-enabled",
+            file=sys.stderr,
+        )
     form = _form(response)
     from chess_coach.curriculum_window_cursor import decode
     from chess_coach.db import Database
