@@ -86,6 +86,11 @@ configuration hashes, and Python version. Preparation verifies the sealed
 base, installed lock versions and RECORD files, offline dependency compatibility,
 interpreter identity, candidate imports, service modules and browser resources. It refuses changed configuration or a
 compact release as a base.
+The version 2 marker also supports the one reviewed development-only addition of
+`pytest-xdist==3.8.0` and `execnet==2.1.2`: preparation and release recognition
+check the complete pinned package records, the unchanged runtime configuration,
+and separate base and candidate hashes. Other dependency changes are refused.
+Existing version 1 markers retain their original exact-match behavior.
 
 For this compact path, the isolated import above must resolve under the
 candidate release's `source/src`, not under the base release. Preserve the

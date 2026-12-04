@@ -1,10 +1,10 @@
 """Recognize only the exact compact source and dependency layout."""
 
 import json
-import re
-import sys
 
+from .ops_compact_dependency_marker import valid as _valid_marker
 from .web_release_compact_base import base_path
+from .web_release_compact_compatibility import compatible_hashes
 from .web_release_compact_paths import hashes_match, site_matches
 
 
@@ -20,13 +20,10 @@ def _marker(release, module):
     return marker
 
 
-def _valid_marker(marker):
-    return (
-        set(marker) == {"version", "commit", "hashes", "python"}
-        and marker["version"] == "compact-frozen-v1"
-        and re.fullmatch(r"[0-9a-f]{40}", marker["commit"]) is not None
-        and marker["python"] == list(sys.version_info[:3])
-    )
+def _configuration_matches(release, base, marker):
+    if marker["version"] == "compact-frozen-v1":
+        return hashes_match(release, base, marker["hashes"])
+    return compatible_hashes(release, base, marker["base_hashes"], marker["candidate_hashes"])
 
 
 def valid(environment, release, module):
@@ -37,7 +34,7 @@ def valid(environment, release, module):
         base = base_path(release, marker["commit"])
         return bool(
             base
-            and hashes_match(release, base, marker["hashes"])
+            and _configuration_matches(release, base, marker)
             and site_matches(environment, release, base)
         )
     except (OSError, UnicodeError, ValueError, TypeError, KeyError):
