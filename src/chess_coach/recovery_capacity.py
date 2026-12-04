@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import time
 
-PROJECT_LIMIT = 10 * 1024**3
+PROJECT_LIMIT = 11 * 1024**3
 RESERVE = 64 * 1024**2
 MIN_WORKING = 64 * 1024**2
 
