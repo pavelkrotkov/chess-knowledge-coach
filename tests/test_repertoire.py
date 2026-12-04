@@ -3180,8 +3180,94 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypa
         for item in reference_dir.iterdir()
         if item.is_file()
     }
+    import chess_coach.opening_experiment_current as course_current
+    import chess_coach.opening_revision_course as course_revision
+    import chess_coach.web_opening_course_select as course_select
+    import chess_coach.web_tactical_exposure as course_exposure
+
+    course_events = []
+    course_overflow = 0
+    course_frames = {
+        "preview",
+        "current",
+        "_decision",
+        "statuses",
+        "continuation",
+        "record",
+        "record_exposure",
+        "inspect",
+        "current_fork",
+        "verified_fen",
+        "replay",
+        "scope",
+    }
+    course_errors = {
+        "PreviewDeadline",
+        "PreviewUnavailable",
+        "DeadlineConflict",
+        "OperationalError",
+        "DatabaseError",
+        "IntegrityError",
+        "OSError",
+        "FileNotFoundError",
+        "PermissionError",
+        "NotADirectoryError",
+        "IsADirectoryError",
+        "TimeoutError",
+        "ValueError",
+        "TypeError",
+        "KeyError",
+        "IndexError",
+        "RuntimeError",
+    }
+
+    def course_observer(stage, original):
+        def wrapped(*args, **kwargs):
+            nonlocal course_overflow
+            started = time.monotonic()
+            outcome = "ok"
+            category = None
+            frames = []
+            try:
+                return original(*args, **kwargs)
+            except BaseException as error:
+                outcome = "error"
+                name = type(error).__name__
+                category = name if name in course_errors else "other"
+                trace = error.__traceback__
+                while trace is not None and len(frames) < 8:
+                    name = trace.tb_frame.f_code.co_name
+                    if name in course_frames:
+                        frames.append({"name": name, "line": trace.tb_lineno})
+                    trace = trace.tb_next
+                raise
+            finally:
+                if len(course_events) < 32:
+                    course_events.append(
+                        {
+                            "stage": stage,
+                            "elapsed": round(time.monotonic() - started, 3),
+                            "outcome": outcome,
+                            "error": category,
+                            "frames": frames,
+                        }
+                    )
+                else:
+                    course_overflow += 1
+
+        return wrapped
+
     with monkeypatch.context() as patch:
         patch.setattr("chess_coach.web_opening_course.database", lambda: read_only)
+        for module, name, stage in (
+            (course_select, "preview", "preview"),
+            (course_revision, "current", "current"),
+            (course_revision, "continuation", "continuation"),
+            (course_current, "_decision", "decision"),
+            (course_current, "statuses", "statuses"),
+            (course_exposure, "record_exposure", "exposure"),
+        ):
+            patch.setattr(module, name, course_observer(stage, getattr(module, name)))
         course = client.get(course_url, base_url="https://coach.invalid", headers=headers)
     read_only.close()
     assert not {"INSERT", "UPDATE", "DELETE", "REPLACE"} & set(statements)
@@ -3191,7 +3277,22 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypa
         if item.is_file()
     }
     assert after_files == before_files
-    assert course.status_code == 200
+    assert course.status_code == 200, json.dumps(
+        {
+            "category": (
+                "preview_unavailable"
+                if b"The course preview could not be checked now." in course.data
+                else (
+                    "exposure_unavailable"
+                    if b"The course could not be provided safely." in course.data
+                    else "other"
+                )
+            ),
+            "events": course_events,
+            "overflow": course_overflow,
+        },
+        sort_keys=True,
+    )
     assert b"1. Why study this position" in course.data
     assert b"2. Your worked comparison" in course.data
     assert b"3. Public continuation" in course.data and b"ungraded" in course.data
