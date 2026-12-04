@@ -4625,6 +4625,7 @@ def _conditional_fit_workflow(
                 == "admitted"
             )
         from chess_coach.style_projection_prepare import prepare as prepare_style_projection
+        from chess_coach.style_projection_read import read as read_style_projection
 
         prepared_style = prepare_style_projection(root, subject, database=path)
         assert prepared_style["profile"]["early_center"]["observations"]
@@ -4634,7 +4635,6 @@ def _conditional_fit_workflow(
             from chess_coach.style_projection_code_tree import candidates_for, filtered
             from chess_coach.style_projection_cpu import value as cpu_value
             from chess_coach.style_projection_files import _identity as source_identity
-            from chess_coach.style_projection_read import read as read_style_projection
             from chess_coach.style_projection_tree_capture import collect as capture_tree
             from chess_coach.style_projection_watch import Watch
 
@@ -4738,7 +4738,7 @@ def _conditional_fit_workflow(
         if setup_only:
             for evidence_id in evidence_ids:
                 review_evidence(db, evidence_id, decision="accept", actor="anonymous reviewer")
-            prepare_style_projection(root, subject, database=path)
+            assert read_style_projection(root, subject, database=path) == prepared_style
             prepared = inventory(db, root, subject)
             parent = next(
                 p for p in prepared["contexts"]["white"]["parents"] if p["path"] == target_path
@@ -4775,7 +4775,7 @@ def _conditional_fit_workflow(
         assert unreviewed_development["comparative_value"] == "unknown"
         for evidence_id in evidence_ids:
             review_evidence(db, evidence_id, decision="accept", actor="anonymous reviewer")
-        prepare_style_projection(root, "learner", database=path)
+        assert read_style_projection(root, subject, database=path) == prepared_style
         from chess_coach.opening_branch_targets_owned import Account
 
         original_pair = Account.pair
@@ -4899,15 +4899,17 @@ def _conditional_fit_workflow(
             stale_parent = next(
                 p for p in stale_projection["contexts"]["white"]["parents"] if not p["path"]
             )
-            assert stale_parent["fit"]["reason"] == "owned_projection_unavailable"
-            prepare_style_projection(root, "learner", database=path)
-            refreshed = inventory(db, root, "learner")
-            refreshed_parent = next(
-                p for p in refreshed["contexts"]["white"]["parents"] if not p["path"]
+            assert stale_parent["fit"]["status"] == "supported"
+            assert stale_parent["fit"]["winner"] == "g1f3"
+            assert stale_parent["fit"]["reason"] == "conservative_separation"
+            assert stale_parent["development"]["status"] == "withheld"
+            assert stale_parent["development"]["reason"] == "candidate_target_unavailable"
+            assert (
+                stale_parent["development"]["owned"]["excluded"]["review rejected or revoked"] >= 1
             )
-            assert refreshed_parent["development"]["reason"] == "candidate_target_unavailable"
+            assert read_style_projection(root, subject, database=path) == prepared_style
             review_evidence(db, evidence_ids[0], decision="accept", actor="anonymous reviewer")
-            prepare_style_projection(root, "learner", database=path)
+            assert read_style_projection(root, subject, database=path) == prepared_style
         parent = next(p for p in supported["contexts"]["white"]["parents"] if not p["path"])
         development = parent["development"]
         assert development["status"] == "provisional" and development["choice"] == "e2e3"
