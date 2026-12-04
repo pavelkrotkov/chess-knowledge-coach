@@ -246,8 +246,178 @@ def _compact_memory_controls(monkeypatch):
         check.assert_called_once_with(python, runtime)
 
 
+def _compact_v2_lifecycle(tmp_path, monkeypatch):
+    import hashlib
+    import re
+    from unittest.mock import MagicMock
+
+    from chess_coach import (
+        ops_compact_configuration,
+        ops_compact_install,
+        web_release,
+        web_release_compact,
+        web_release_compact_paths,
+    )
+
+    tmp_path.mkdir()
+    project, _ = fixture_repo(tmp_path)
+    original = Path(__file__).resolve().parents[1]
+    candidate = {
+        name: (original / name).read_bytes()
+        for name in ("uv.lock", "pyproject.toml", ".python-version")
+    }
+    chunks = candidate["uv.lock"].split(b"[[package]]")
+    base_lock = b"[[package]]".join(
+        chunk for chunk in chunks if not re.match(rb'\s*name = "(?:execnet|pytest-xdist)"', chunk)
+    )
+    for line in (
+        b'    { name = "pytest-xdist" },\n',
+        b'    { name = "pytest-xdist", specifier = "==3.8.0" },\n',
+    ):
+        assert base_lock.count(line) == 1
+        base_lock = base_lock.replace(line, b"", 1)
+    project_line = b'  "pytest-xdist==3.8.0",\n'
+    assert candidate["pyproject.toml"].count(project_line) == 1
+    base_files = {
+        **candidate,
+        "uv.lock": base_lock,
+        "pyproject.toml": candidate["pyproject.toml"].replace(project_line, b"", 1),
+    }
+    for name, data in base_files.items():
+        (project / name).write_bytes(data)
+    git(project, "add", *base_files)
+    git(project, "commit", "-q", "-m", "base dependencies")
+    base_commit = git(project, "rev-parse", "HEAD")
+    for name, data in candidate.items():
+        (project / name).write_bytes(data)
+    git(project, "add", *candidate)
+    git(project, "commit", "-q", "-m", "candidate dependencies")
+    commit = git(project, "rev-parse", "HEAD")
+
+    releases = project / ".runtime" / "releases"
+    base, release = releases / base_commit, releases / commit
+    base_source, source = base / "source", release / "source"
+    base_source.mkdir(parents=True)
+    source.mkdir(parents=True)
+    for name in candidate:
+        (base_source / name).write_bytes(base_files[name])
+        (source / name).write_bytes(candidate[name])
+    (base / "COMMIT").write_text(base_commit + "\n", encoding="ascii")
+    (source / "src" / "chess_coach").mkdir(parents=True)
+    module = source / "src" / "chess_coach" / "web_release.py"
+    module.write_text("# invented fixture\n")
+    (release / "COMMIT").write_text(commit + "\n", encoding="ascii")
+    base_site, candidate_site = base / "venv" / "site", release / "venv" / "site"
+    base_site.mkdir(parents=True)
+    candidate_site.mkdir(parents=True)
+    (release / "venv" / "bin").mkdir()
+    base.chmod(0o500)
+    packet = ops_compact_configuration.configuration(project, base, base_commit, commit)
+    bad_lock = candidate["uv.lock"].replace(
+        b'name = "execnet"\nversion = "2.1.2"', b'name = "execnet"\nversion = "2.1.3"', 1
+    )
+    assert bad_lock != candidate["uv.lock"]
+    (project / "uv.lock").write_bytes(bad_lock)
+    git(project, "add", "uv.lock")
+    git(project, "commit", "-q", "-m", "changed dependency")
+    invalid_commit = git(project, "rev-parse", "HEAD")
+    with pytest.raises(ValueError, match="dependency configuration changed"):
+        ops_compact_configuration.configuration(project, base, base_commit, invalid_commit)
+    assert packet["base_hashes"]["uv.lock"] == hashlib.sha256(base_lock).hexdigest()
+    assert packet["candidate_hashes"]["uv.lock"] == hashlib.sha256(candidate["uv.lock"]).hexdigest()
+    with monkeypatch.context() as patch:
+        patch.setattr(ops_compact_install.venv, "EnvBuilder", MagicMock())
+        patch.setattr(ops_compact_install, "site_path", lambda _env: candidate_site)
+        patch.setattr(ops_compact_install, "verify", MagicMock())
+        patch.setattr(
+            web_release_compact_paths.sysconfig,
+            "get_path",
+            lambda _name, vars: str(
+                candidate_site if vars["base"] == str(release / "venv") else base_site
+            ),
+        )
+        ops_compact_install.install(
+            source, release, project / ".runtime", base, base_commit, packet, base_site
+        )
+        marker_path = release / "DEPENDENCY_RELEASE"
+        marker = json.loads(marker_path.read_text())
+        assert marker["version"] == "compact-frozen-v2"
+        patch.setattr(web_release, "__file__", str(module))
+        patch.setattr(web_release.sys, "prefix", str(release / "venv"))
+        assert web_release_compact.valid(release / "venv", release, module)
+        shown = web_release.release_info()
+        assert shown is not None and shown["commit"] == commit
+        for name in ("uv.lock", "pyproject.toml", ".python-version"):
+            for directory, expected in ((source, candidate), (base_source, base_files)):
+                path = directory / name
+                path.write_bytes(expected[name] + b"\n")
+                assert not web_release_compact.valid(release / "venv", release, module)
+                path.write_bytes(expected[name])
+        moved_dev = (
+            candidate["pyproject.toml"]
+            .replace(project_line, b"", 1)
+            .replace(b'  "berserk>=0.14",\n', b'  "berserk>=0.14",\n' + project_line, 1)
+        )
+        rejected = (
+            ("pyproject.toml", moved_dev),
+            (
+                "uv.lock",
+                candidate["uv.lock"].replace(
+                    b'name = "execnet"\nversion = "2.1.2"',
+                    b'name = "execnet"\nversion = "2.1.3"',
+                    1,
+                ),
+            ),
+            (
+                "uv.lock",
+                candidate["uv.lock"].replace(
+                    b'name = "waitress", specifier = ">=3.0.2"',
+                    b'name = "waitress", specifier = ">=3.0.3"',
+                    1,
+                ),
+            ),
+            (
+                "pyproject.toml",
+                candidate["pyproject.toml"].replace(
+                    b'  "pytest-xdist==3.8.0",\n', b'  "pytest-xdist==3.8.1",\n', 1
+                ),
+            ),
+        )
+        for name, modified in rejected:
+            assert modified != candidate[name]
+            (source / name).write_bytes(modified)
+            forged = {
+                **marker,
+                "candidate_hashes": {
+                    **marker["candidate_hashes"],
+                    name: hashlib.sha256(modified).hexdigest(),
+                },
+            }
+            marker_path.chmod(0o600)
+            marker_path.write_text(json.dumps(forged))
+            marker_path.chmod(0o400)
+            assert not web_release_compact.valid(release / "venv", release, module)
+            assert web_release.release_info() is None
+            (source / name).write_bytes(candidate[name])
+        for key, value in (
+            ("compatibility", "unknown"),
+            ("python", [0, 0, 0]),
+            ("commit", "invalid"),
+        ):
+            marker_path.chmod(0o600)
+            marker_path.write_text(json.dumps({**marker, key: value}))
+            marker_path.chmod(0o400)
+            assert not web_release_compact.valid(release / "venv", release, module)
+        marker_path.chmod(0o600)
+        marker_path.write_text(json.dumps(marker))
+        marker_path.chmod(0o400)
+        assert web_release_compact.valid(release / "venv", release, module)
+    base.chmod(0o700)
+
+
 def test_stage_archives_exact_commit_and_renders_fixed_release_units(tmp_path, monkeypatch):
     _compact_memory_controls(monkeypatch)
+    _compact_v2_lifecycle(tmp_path / "compact-v2", monkeypatch)
     root, commit = fixture_repo(tmp_path)
 
     def fake_install(source, release, runtime):

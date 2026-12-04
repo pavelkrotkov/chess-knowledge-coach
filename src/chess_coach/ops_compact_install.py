@@ -1,9 +1,9 @@
 """Create a minimal release venv backed by an explicitly sealed base."""
 
 import json
-import sys
 import venv
 
+from .ops_compact_dependency_marker import create
 from .ops_compact_probe import site_path
 from .ops_compact_verify import verify
 
@@ -29,18 +29,7 @@ def install(source, release, runtime, base, base_commit, hashes, site):
     )
     console.chmod(0o700)
     marker = release / "DEPENDENCY_RELEASE"
-    marker.write_text(
-        json.dumps(
-            {
-                "version": "compact-frozen-v1",
-                "commit": base_commit,
-                "hashes": hashes,
-                "python": list(sys.version_info[:3]),
-            },
-            sort_keys=True,
-        )
-        + "\n",
-        encoding="utf-8",
-    )
+    metadata = create(base_commit, hashes)
+    marker.write_text(json.dumps(metadata, sort_keys=True) + "\n", encoding="utf-8")
     marker.chmod(0o400)
     verify(release, runtime, site)
