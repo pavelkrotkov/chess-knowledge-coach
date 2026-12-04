@@ -76,4 +76,4 @@ class Session:
             return None, None
 
     def confirm(self):
-        confirm_session(self)
+        confirm_session(self, check)

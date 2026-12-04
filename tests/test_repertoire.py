@@ -4561,12 +4561,18 @@ def _conditional_fit_workflow(
                 evidence_ids.append(observed["evidence_ids"][0])
 
         # The stored Standard label cannot make a different PGN ruleset standard.
+        from chess_coach.learner_identity import normalize_identity
         from chess_coach.opening_context_game import game as checked_early_game
         from chess_coach.opening_queue_budget import BrowserBudget
+        from chess_coach.style_time_projection import update_projection
 
         original_pgn = db.connection.execute(
             "SELECT pgn FROM games WHERE id=?", (game_id,)
         ).fetchone()[0]
+        query = "SELECT version,status,started_at,white_identity,black_identity FROM style_game_times WHERE game_id=?"
+        original_time = tuple(db.connection.execute(query, (game_id,)).fetchone())
+        assert original_time[1] == "current" and original_time[2]
+        assert original_time[3] == normalize_identity(subject) and original_time[4]
         try:
             db.connection.execute(
                 "UPDATE games SET pgn=? WHERE id=?",
@@ -4583,11 +4589,13 @@ def _conditional_fit_workflow(
                 )
         finally:
             db.connection.execute("UPDATE games SET pgn=? WHERE id=?", (original_pgn, game_id))
+            update_projection(db.connection, game_id)
             db.connection.commit()
         assert (
             db.connection.execute("SELECT pgn FROM games WHERE id=?", (game_id,)).fetchone()[0]
             == original_pgn
         )
+        assert tuple(db.connection.execute(query, (game_id,)).fetchone()) == original_time
 
         initial = inventory(db, root, subject)
         # Both subjects use the genuine initial-parent fork-miss cohort.

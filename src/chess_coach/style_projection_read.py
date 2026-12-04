@@ -8,7 +8,7 @@ from .opening_profile_cli_db import private_database
 from .opening_public_proof_files import latest, observe_slots
 from .style_projection_budget import Budget
 from .style_projection_capture import capture
-from .style_projection_contract import PREFIX, READ_SECONDS
+from .style_projection_contract import PREFIX, READ_SECONDS, VERSION
 from .style_projection_contract import key as binding_key
 from .style_projection_read_finish import selected_result
 from .tactical_study_path import planning
@@ -42,6 +42,7 @@ def read(root, learner, *, database=None, deadline=None, render=None, observe=No
                 deadline,
                 watch,
                 observe,
+                VERSION,
             )
 
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error, TimeoutError):
