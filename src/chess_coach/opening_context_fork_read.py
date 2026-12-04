@@ -3,8 +3,7 @@
 import sqlite3
 
 from .fact_fingerprint import canonical, digest
-from .opening_context_fork_binding import binding, key
-from .opening_public_proof_files import latest
+from .opening_context_fork_binding import binding, key, legacy_key, selected
 from .tactical_study_path import planning
 
 
@@ -13,7 +12,7 @@ def lookup(root, subject, item):
         return {"status": "unavailable"}
     try:
         directory, _ = planning(root, subject)
-        payload = latest(directory, key(item["selection"]))
+        payload = selected(directory, key(item["selection"]), legacy_key(item["selection"]))
         if payload is None:
             return {"status": "unmeasured"}
         if payload["binding"] != binding(item) or payload["binding_sha256"] != digest(

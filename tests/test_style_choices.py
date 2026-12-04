@@ -6296,10 +6296,253 @@ def _opening_fit_route(monkeypatch, tmp_path):
                         long_decision = long_inspect(long_db, long_id, long_position, "learner")
                         long_budget = BrowserBudget(long_db)
                         long_budget.expires = min(long_budget.expires, time.monotonic() + 25)
-                        watched = recommendation_inputs(
-                            long_db, recent_root, "learner", long_decision, long_budget
-                        )
+                        from contextlib import contextmanager
+
+                        import chess_coach.opening_measure_source as measure_source
+                        import chess_coach.opening_public_proof_source as public_binding
+                        import chess_coach.opening_recommendation_binding as recommendation_binding
+                        from chess_coach.opening_queue_location import location as queue_location
+                        from chess_coach.style_schedule_budget import history_budget
+
+                        selections, actual_bindings = [], []
+                        original_queue_selection = long_binding.selection
+                        original_public_selection = public_binding.selection
+                        original_tail = recommendation_binding._selected_binding
+                        original_scope = long_budget.scope
+                        timings, timing_counts = [], {}
+                        timing_overflow = [0]
+
+                        def timing(stage, started, error):
+                            timing_counts[stage] = timing_counts.get(stage, 0) + 1
+                            if len(timings) >= 16:
+                                timing_overflow[0] += 1
+                                return
+                            timings.append(
+                                {
+                                    "stage": stage,
+                                    "elapsed_ms": round((time.monotonic() - started) * 1000, 3),
+                                    "error_class": error,
+                                }
+                            )
+
+                        def measured(stage, operation):
+                            def call(*args, **kwargs):
+                                started, error_class = time.monotonic(), None
+                                try:
+                                    return operation(*args, **kwargs)
+                                except BaseException as error:
+                                    error_class = type(error).__name__
+                                    raise
+                                finally:
+                                    timing(stage, started, error_class)
+
+                            return call
+
+                        @contextmanager
+                        def timed_scope(*args, **kwargs):
+                            started, error_class = time.monotonic(), None
+                            try:
+                                with original_scope(*args, **kwargs):
+                                    yield
+                            except BaseException as error:
+                                error_class = type(error).__name__
+                                raise
+                            finally:
+                                timing("scope", started, error_class)
+
+                        timed_queue = measured("queue", original_queue_selection)
+
+                        def counted_queue(*args, **kwargs):
+                            selections.append("queue")
+                            return timed_queue(*args, **kwargs)
+
+                        def counted_public(*args, **kwargs):
+                            selections.append("public")
+                            return original_public_selection(*args, **kwargs)
+
+                        def capture_binding(*args, **kwargs):
+                            value = original_tail(*args, **kwargs)
+                            actual_bindings.append(value[0])
+                            return value
+
+                        with long_config.context() as counted:
+                            counted.setattr(long_binding, "selection", counted_queue)
+                            counted.setattr(public_binding, "selection", counted_public)
+                            counted.setattr(
+                                recommendation_binding, "_selected_binding", capture_binding
+                            )
+                            for stage in ("opening_source", "owned_source", "catalog"):
+                                counted.setattr(
+                                    measure_source,
+                                    stage,
+                                    measured(stage, getattr(measure_source, stage)),
+                                )
+                            counted.setattr(long_budget, "scope", timed_scope)
+                            try:
+                                watched = recommendation_inputs(
+                                    long_db, recent_root, "learner", long_decision, long_budget
+                                )
+                            except BaseException as error:
+                                error.add_note(
+                                    "opening-selection-timing "
+                                    + json.dumps(
+                                        {
+                                            "events": timings,
+                                            "counts": timing_counts,
+                                            "overflow": timing_overflow[0],
+                                        },
+                                        sort_keys=True,
+                                    )
+                                )
+                                raise
                         assert watched and len(watched) <= 200
+                        assert selections == ["queue"] and len(actual_bindings) == 1
+                        deadline = time.monotonic() + 25
+                        with history_budget(deadline=deadline):
+                            standalone, _ = public_binding.binding(
+                                long_db,
+                                recent_root,
+                                "learner",
+                                long_id,
+                                long_position,
+                                long_decision["catalog"]["items"][0]["uci"],
+                                deadline,
+                            )
+                        assert actual_bindings[0] == standalone
+
+                        # Exercise the real short-history transaction and currentness guards
+                        # on an independent synthetic database, preserving the original copy.
+                        guard_path = data / "recommendation-binding-guard.sqlite"
+                        source_copy = real_connect(db_path)
+                        guard_copy = real_connect(guard_path)
+                        try:
+                            source_copy.backup(guard_copy)
+                            assert (
+                                guard_copy.execute("PRAGMA journal_mode=WAL").fetchone()[0] == "wal"
+                            )
+                        finally:
+                            source_copy.close()
+                            guard_copy.close()
+                        guard_db = Database(guard_path)
+                        try:
+                            short = long_inspect(
+                                guard_db, later_games[0][0], later_games[0][1], "learner"
+                            )
+                            short_move = short["catalog"]["items"][0]["uci"]
+                            event = guard_db.connection.execute(
+                                "SELECT event FROM games WHERE id=?", (later_games[0][0],)
+                            ).fetchone()[0]
+                            assert isinstance(event, str) and event
+                            _, database_key = queue_location(guard_db, recent_root, "learner")
+
+                            def guard_budget():
+                                value = BrowserBudget(guard_db)
+                                value.expires = min(value.expires, time.monotonic() + 25)
+                                return value
+
+                            arguments = (
+                                guard_db,
+                                recent_root,
+                                "learner",
+                                short,
+                                database_key,
+                                short_move,
+                            )
+                            bad_database = [str(guard_path) + ".different", *database_key[1:]]
+                            with pytest.raises(ValueError, match="opening database changed"):
+                                recommendation_binding.bindings(
+                                    guard_db,
+                                    recent_root,
+                                    "learner",
+                                    short,
+                                    bad_database,
+                                    short_move,
+                                    guard_budget(),
+                                )
+
+                            # Existing caller-owned transactions retain the original two-binding path.
+                            fallback_calls = []
+                            full_binding = recommendation_binding.proof_binding
+
+                            def counted_full(*args, **kwargs):
+                                fallback_calls.append(True)
+                                return full_binding(*args, **kwargs)
+
+                            caller_budget = guard_budget()
+                            guard_db.connection.execute("BEGIN")
+                            try:
+                                with long_config.context() as caller_transaction:
+                                    caller_transaction.setattr(
+                                        recommendation_binding, "proof_binding", counted_full
+                                    )
+                                    recommendation_binding.bindings(*arguments, caller_budget)
+                                assert fallback_calls == [True]
+                                assert guard_db.connection.in_transaction
+                            finally:
+                                guard_db.connection.rollback()
+
+                            # A changed index between its actual two lookups must refuse.
+                            original_locate = public_binding.locate
+                            locations = []
+
+                            def changed_index(*args, **kwargs):
+                                value = original_locate(*args, **kwargs)
+                                locations.append(True)
+                                return (
+                                    value
+                                    if len(locations) == 1
+                                    else (value[0], ("changed",), *value[2:])
+                                )
+
+                            with long_config.context() as index_race:
+                                index_race.setattr(public_binding, "locate", changed_index)
+                                with pytest.raises(ValueError, match="public reference changed"):
+                                    recommendation_binding.bindings(*arguments, guard_budget())
+                            assert len(locations) == 2 and not guard_db.connection.in_transaction
+
+                            # A write by the caller connection must not be hidden by rollback.
+                            def own_write(*args, **kwargs):
+                                value = original_tail(*args, **kwargs)
+                                guard_db.connection.execute(
+                                    "CREATE TEMP TABLE binding_guard_test(value INTEGER)"
+                                )
+                                guard_db.connection.execute(
+                                    "INSERT INTO binding_guard_test VALUES (1)"
+                                )
+                                return value
+
+                            with long_config.context() as own_race:
+                                own_race.setattr(
+                                    recommendation_binding, "_selected_binding", own_write
+                                )
+                                with pytest.raises(ValueError, match="opening binding changed"):
+                                    recommendation_binding.bindings(*arguments, guard_budget())
+                            assert not guard_db.connection.in_transaction
+
+                            # An independent committed source change must invalidate the held snapshot.
+                            def external_write(*args, **kwargs):
+                                value = original_tail(*args, **kwargs)
+                                writer = real_connect(guard_path)
+                                try:
+                                    updated = writer.execute(
+                                        "UPDATE games SET event=event || ? WHERE id=?",
+                                        (" changed", later_games[0][0]),
+                                    )
+                                    assert updated.rowcount == 1
+                                    writer.commit()
+                                finally:
+                                    writer.close()
+                                return value
+
+                            with long_config.context() as external_race:
+                                external_race.setattr(
+                                    recommendation_binding, "_selected_binding", external_write
+                                )
+                                with pytest.raises(ValueError, match="opening binding changed"):
+                                    recommendation_binding.bindings(*arguments, guard_budget())
+                            assert not guard_db.connection.in_transaction
+                        finally:
+                            guard_db.close()
                 for branch in ("played", "alternative"):
                     tail = report[branch]["later_history"]
                     assert tail["example"]["example"]["ply"] > 52

@@ -49,8 +49,13 @@ def _checked_game(connection, game):
 
 # An observed move belongs to the checked game, not necessarily the learner.
 # Missing metadata or any skipped game prevents a negative coverage claim.
-def sampled(db, learner, color, *, partial=False):
-    games, flags = recent_games(db, learner, limit=MAX_GAMES, max_game_bytes=MAX_GAME_BYTES)
+def selection(db, learner):
+    return recent_games(db, learner, limit=MAX_GAMES, max_game_bytes=MAX_GAME_BYTES)
+
+
+def sampled(db, learner, color, *, partial=False, selected=None):
+    games, flags = selection(db, learner) if selected is None else selected
+    flags = dict(flags)
     positions, edges, checked, skipped = set(), set(), 0, 0
     identities = []
     for game, side in games:
@@ -91,8 +96,8 @@ def sampled(db, learner, color, *, partial=False):
     return positions, edges, checked, skipped, flags, binding
 
 
-def observed(db, learner, color):
-    return sampled(db, learner, color)[:5]
+def observed(db, learner, color, *, selected=None):
+    return sampled(db, learner, color, selected=selected)[:5]
 
 
 def coverage(db, learner, color, graph, *, sample=None):

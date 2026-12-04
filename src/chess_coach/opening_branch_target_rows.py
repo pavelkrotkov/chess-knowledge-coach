@@ -13,8 +13,8 @@ def _text(table, column, name):
     )
 
 
-def rows(db, learner, pair, games, limit):
-    if not 1 <= len(games) <= 8 or not 1 <= limit <= 299:
+def rows(db, learner, pair, games, limit, *, max_games=8):
+    if max_games not in (8, 100) or not 1 <= len(games) <= max_games or not 1 <= limit <= 299:
         raise ValueError("target row scope unavailable")
     strings = (
         ("e", "skill", "skill"),

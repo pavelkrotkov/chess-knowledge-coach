@@ -1,24 +1,10 @@
-"""Partition public candidate admission and retained material examples."""
+"""Partition exact candidate target evidence without inventing missing comparisons."""
 
-from .opening_context_development_public import witness
-
-
-def _witness(item, color):
-    try:
-        return witness(item, color)
-    except (ValueError, TypeError, KeyError, IndexError):
-        return None
+from .opening_context_fork_targets import _fork_targets
+from .opening_revision_priority import choose
 
 
-def _unknown(item):
-    proof = item["public_fork"]
-    if proof["status"] != "prepared":
-        return "certificate_" + proof["status"]
-    status = proof["coverage"]["status"]
-    return "certificate_" + status if status != "checked" else "material_certificate_unavailable"
-
-
-def partition(items, eligibility, color):
+def partition(items, eligibility, candidates, color, owned):
     result = {
         "eligible": [],
         "proved": [],
@@ -27,6 +13,7 @@ def partition(items, eligibility, color):
         "witnesses": {},
         "tied": [],
         "provisional": [],
+        "candidates": {},
     }
     for item in items:
         move = item["uci"]
@@ -35,9 +22,15 @@ def partition(items, eligibility, color):
             result["rejected"].append(move)
         elif state != "admitted":
             result["unknown"].append({"move": move, "reason": state})
-        elif found := _witness(item, color):
-            result["proved"].append(move)
-            result["witnesses"][move] = found
         else:
-            result["unknown"].append({"move": move, "reason": _unknown(item)})
+            targets = [*candidates.get(move, []), *_fork_targets(item, color, owned)]
+            value = choose(targets)
+            result["candidates"][move] = value
+            if value["status"] in {"supported", "provisional"}:
+                result["proved"].append(move)
+                result["witnesses"][move] = value["targets"][value["selected_indices"][0]][
+                    "material"
+                ]
+            else:
+                result["unknown"].append({"move": move, "reason": "target_evidence_unavailable"})
     return result

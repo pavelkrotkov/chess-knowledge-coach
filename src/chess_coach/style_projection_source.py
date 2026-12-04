@@ -41,7 +41,10 @@ def fingerprint(connection, learner, budget):
     return data, external.value(), engines, graphs
 
 
-def external(connection, engines, budget):
+def external(connection, engines, budget, *, watch=None):
     source = SourceDigest(connection)
-    environment(source, engines, budget.check)
+    if watch is None:
+        environment(source, engines, budget.check)
+    else:
+        environment(source, engines, budget.check, watch=watch)
     return source.value()

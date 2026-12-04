@@ -8,7 +8,7 @@ from .style_projection_budget import Unavailable
 CPUINFO_BYTES = 2 * 1024 * 1024
 
 
-def cpu(source, check):
+def value(check):
     path = Path("/proc/cpuinfo")
     try:
         with path.open("rb") as stream:
@@ -20,16 +20,20 @@ def cpu(source, check):
         raise Unavailable("cpu information limit")
     flags = _flags(raw)
     machine = platform.machine().lower()
-    source.part(
-        "compatibility",
-        (
-            machine,
-            machine in {"x86_64", "amd64"},
-            "popcnt" in flags if flags else None,
-            bool(flags),
-            " ".join(sorted(flags)),
-        ),
+    return (
+        machine,
+        machine in {"x86_64", "amd64"},
+        "popcnt" in flags if flags else None,
+        bool(flags),
+        " ".join(sorted(flags)),
     )
+
+
+def cpu(source, check, *, watch=None):
+    current = value(check)
+    source.part("compatibility", current)
+    if watch is not None:
+        watch.cpu = current
 
 
 def _flags(raw):

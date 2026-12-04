@@ -1,43 +1,43 @@
-"""Show current exploratory opening contexts without recording learning activity."""
+"""Show checked private opening contexts without recording learning activity."""
 
 import time
 
-from flask import Response, abort, current_app, render_template, request
+from flask import abort, current_app, render_template, request
 
-from .opening_context_choice import current
-from .opening_context_display import decorate
-from .opening_context_inventory import SECONDS, inventory
-from .opening_context_preview import preview
-from .opening_unfamiliar_guard import start
+from .opening_context_inventory import SECONDS, confirm, inventory
+from .opening_context_web_output import output, preference
+from .opening_integrated_database import database as open_database
 from .tactical_course_deadline import PreviewDeadline
-from .web_db import database
+from .web_db import database as web_database
 
 
 def show():
-    db = database()
-    root, subject = current_app.config["PROJECT_ROOT"], current_app.config["SUBJECT"]
     deadline = time.monotonic() + SECONDS
+    root, subject = current_app.config["PROJECT_ROOT"], current_app.config["SUBJECT"]
     try:
-        binding = start(db, root, subject)
-        choice = request.args.get("choice")
-        report = inventory(db, root, subject, deadline=deadline, annotation=choice)
-        if report["status"] != "prepared":
-            return render_template("opening_contexts.html", report=report), 503
-        if choice:
-            course = preview(report, choice)
-            current(db, root, subject, binding, deadline)
-            if request.args.get("download") == "1":
-                if request.args.get("version") != course["version"]:
-                    raise ValueError("opening selection changed")
-                return Response(
-                    course["chapter"]["pgn"] + "\n",
-                    mimetype="application/x-chess-pgn",
-                    headers={"Cache-Control": "private, no-store"},
-                )
-            return render_template("opening_contexts.html", report=report, course=course)
-        decorate(report)
-        current(db, root, subject, binding, deadline)
-        return render_template("opening_contexts.html", report=report)
+        with open_database(root, subject, selected=web_database().path) as (db, identity):
+            generation = db.connection.execute("PRAGMA data_version").fetchone()[0]
+            choice = request.args.get("choice")
+            selected_preference = preference(request.args.get("prefer_less_new_material"), choice)
+            state = {}
+            report = inventory(
+                db,
+                root,
+                subject,
+                deadline=deadline,
+                annotation=choice,
+                preference=selected_preference,
+                request_state=state,
+            )
+            response, prepared = output(
+                report, choice, request.args.get("download") == "1", request.args.get("version")
+            )
+            if not prepared:
+                if time.monotonic() >= deadline:
+                    raise ValueError("opening context output unavailable")
+                return response, 503
+            confirm(db, root, subject, state, identity, generation)
+            return response
     except ValueError:
         if request.args.get("choice"):
             abort(409, "The opening selection or its source changed. Open a new preview.")
