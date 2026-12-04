@@ -1172,6 +1172,37 @@ def _branch_target_workflow(tmp_path, monkeypatch):
         assert len({item["game_id"] for item in observations if item["outcome"] == "failure"}) == 2
         assert all(item["ply"] > occurrences[item["game_id"]]["ply"] for item in observations)
         assert target["public"]["status"] in {"matched", "provisional_match"}
+        from chess_coach.opening_revision_material import worked as worked_material
+
+        pin_hit = next(
+            hit for hit in target["public"]["families"] if hit["family"] == "pin_prevention"
+        )
+        raw_pin, _ = checked["_target_session"].read("pin_prevention", pin_hit["window"])
+        assert raw_pin is not None and "reference" not in raw_pin
+        checked_pin = worked_material(checked["_target_session"], target, pin_hit, "played")
+        assert checked_pin and checked_pin["kind"] == "pin_prevention" and checked_pin["reply"]
+
+        import chess_coach.opening_revision_inputs as revision_inputs
+
+        def unavailable_engine(*_args, **_kwargs):
+            raise RuntimeError("deep engine is unavailable")
+
+        with monkeypatch.context() as unavailable:
+            unavailable.setattr(revision_inputs, "statuses", unavailable_engine)
+            missing = explore_report(db, root, "learner", fork=True, revision=True)[
+                "revision_judgments"
+            ]
+        assert missing["status"] == "withheld" and missing["reason"] == "source_or_deadline"
+        assert any(item["material"] for item in missing["reference_targets"])
+
+        def unrelated_failure(*_args, **_kwargs):
+            raise RuntimeError("unrelated synthetic failure")
+
+        with monkeypatch.context() as unexpected:
+            unexpected.setattr(revision_inputs, "statuses", unrelated_failure)
+            with pytest.raises(RuntimeError, match="unrelated synthetic failure"):
+                explore_report(db, root, "learner", fork=True, revision=True)
+
         revision = explore_report(db, root, "learner", fork=True, revision=True)[
             "revision_judgments"
         ]

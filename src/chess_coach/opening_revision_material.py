@@ -1,16 +1,18 @@
 """Describe checked worked examples without running a proof on a read."""
 
 from .opening_fork_nomination_source import _witness
+from .opening_public_proof_view import requested, view
 from .opening_revision_pin_material import pin
 
 
 def worked(session, target, hit, branch):
     kind, window = hit["family"], hit["window"]
-    value, _legacy = session.read(kind, window)
-    if not isinstance(value, dict):
+    raw, legacy = session.read(kind, window)
+    if not isinstance(raw, dict):
         return None
+    value = requested(view(raw, legacy), window, kind)
     if kind == "fork":
-        return _fork(session, {**value, "fork_window": window}, branch)
+        return _fork(session, value, branch)
     if kind == "pin_prevention":
         material = pin(value, target, branch)
         if material is not None:

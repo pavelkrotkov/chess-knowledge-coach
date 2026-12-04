@@ -11,7 +11,12 @@ from .style_time_query import load_game
 
 
 def comparisons(db, root, learner, decision, budget):
-    return statuses(db, root, learner, decision, deadline=budget.expires, budget=budget)
+    try:
+        return statuses(db, root, learner, decision, deadline=budget.expires, budget=budget)
+    except RuntimeError as error:
+        if str(error) != "deep engine is unavailable":
+            raise
+        raise ValueError("opening comparison unavailable") from None
 
 
 def center(db, root, learner, decision, moves, nominal, budget, projection):

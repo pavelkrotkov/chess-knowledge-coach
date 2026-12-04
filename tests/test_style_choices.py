@@ -7559,6 +7559,21 @@ def _opening_fit_route(monkeypatch, tmp_path):
             assert fork_target["miss_games"] >= 2
             assert fork_target["status"] in {"reviewed", "provisional"}
             assert fork_target["public"]["status"] in {"matched", "provisional_match"}
+            from chess_coach.opening_revision_material import worked as worked_material
+
+            fork_hit = next(
+                hit for hit in fork_target["public"]["families"] if hit["family"] == "fork"
+            )
+            raw_fork, _ = general["_target_session"].read("fork", fork_hit["window"])
+            assert (
+                raw_fork is not None
+                and "reference" not in raw_fork
+                and "fork_policy" not in raw_fork
+            )
+            checked_fork = worked_material(
+                general["_target_session"], fork_target, fork_hit, "played"
+            )
+            assert checked_fork and checked_fork["kind"] == "fork" and checked_fork["targets"]
 
             # The independent center observations and public windows support
             # the played branch in one pair; a different candidate has its
@@ -7794,7 +7809,7 @@ def _opening_fit_route(monkeypatch, tmp_path):
                 with contextlib.redirect_stdout(output):
                     nomination_cli.main()
                 revision = json.loads(output.getvalue())["judgments"]
-                assert revision["status"] == "checked"
+                assert revision["status"] == "checked", revision.get("reason", "unknown")
                 assert revision["fit"]["winner"] == exemplar["played_uci"]
                 assert revision["development"]["winner"] == "b1c3"
                 assert revision["development"]["provisional"] is True
