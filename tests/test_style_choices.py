@@ -6401,13 +6401,14 @@ def _opening_fit_route(monkeypatch, tmp_path):
                                 fallback_calls.append(True)
                                 return full_binding(*args, **kwargs)
 
+                            caller_budget = guard_budget()
                             guard_db.connection.execute("BEGIN")
                             try:
                                 with long_config.context() as caller_transaction:
                                     caller_transaction.setattr(
                                         recommendation_binding, "proof_binding", counted_full
                                     )
-                                    recommendation_binding.bindings(*arguments, guard_budget())
+                                    recommendation_binding.bindings(*arguments, caller_budget)
                                 assert fallback_calls == [True]
                                 assert guard_db.connection.in_transaction
                             finally:
