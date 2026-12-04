@@ -10,6 +10,8 @@ def _observation(item):
 
 
 def _nomination(value):
+    if "observations" not in value:
+        return value
     return {**value, "observations": [_observation(item) for item in value["observations"]]}
 
 

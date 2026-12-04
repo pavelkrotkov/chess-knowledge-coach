@@ -7732,8 +7732,20 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     reference_source, "_decode", lambda _file: (public_game.encode(), False)
                 )
                 assert build_previous(recent_root, "learner")["accepted"] == 1
+            # Prepare the existing proof-free owned projection before the read boundary.
+            from chess_coach.style_projection_prepare import prepare as prepare_style_projection
+
+            prepared_style = prepare_style_projection(
+                recent_root, "learner", database=nomination_path
+            )
+            assert prepared_style["profile"]["early_center"]["observations"]
             nomination_hash = hashlib.sha256(nomination_path.read_bytes()).hexdigest()
             with patch.context() as checked_read:
+                import chess_coach.opening_fit_later_owned as later_owned
+
+                checked_read.setattr(
+                    later_owned, "style_report", lambda *_a, **_k: pytest.fail("style proof on GET")
+                )
                 checked_read.setenv("CHESS_DB", str(nomination_path))
                 checked_read.setenv("CHESS_SUBJECT", "learner")
                 checked_read.delenv("CHESS_SCHEMA_COMPAT", raising=False)
@@ -7786,13 +7798,67 @@ def _opening_fit_route(monkeypatch, tmp_path):
                 assert revision["fit"]["winner"] == exemplar["played_uci"]
                 assert revision["development"]["winner"] == "b1c3"
                 assert revision["development"]["provisional"] is True
+                assert revision["fit"]["scope"] == "checked_pairs_only"
+                assert revision["reference_role"] == "not_an_alternative_experiment"
+                reference_fork = next(
+                    item
+                    for item in revision["reference_targets"]
+                    if item["skill"] == "fork" and item["material"]
+                )
+                assert reference_fork["material"]["targets"] and reference_fork["material"]["reply"]
                 revisions = {row["choice"]["uci"]: row for row in revision["alternatives"]}
+                worked = revisions["b1c3"]["development"]
+                assert worked["basis"] == "verified_targeted_experiment"
+                assert worked["comparative_value"] == "unknown"
+                assert worked["targets"][worked["selected_indices"][0]]["material"]["targets"]
+                from chess_coach.opening_revision_priority import choose
+
+                supported = dict(reference_fork, priority=1)
+                unknown = {
+                    "skill": "relative_pin",
+                    "operation": "prevent",
+                    "origin": "existing",
+                    "subtype": None,
+                    "priority": 0,
+                    "status": "unknown",
+                    "review": "insufficient",
+                    "miss_games": 0,
+                    "material": None,
+                }
+                assert choose([supported, unknown])["reason"] == "higher_priority_unavailable"
+                same_priority = dict(unknown, priority=1)
+                reduced = choose([supported, same_priority])
+                assert (
+                    reduced["selected_indices"] == [0]
+                    and reduced["targets"][1]["status"] == "unknown"
+                )
+                # A reducer control uses the same real target for two hypothetical
+                # eligible alternatives; it does not claim a second source proof.
+                from chess_coach.opening_revision_rank import selected as select_experiments
+
+                control_a = dict(revisions["b1c3"])
+                control_b = dict(revisions["b1c3"])
+                control_b["choice"] = revisions["f3e5"]["choice"]
+                control_b["admission"] = revisions["f3e5"]["admission"]
+                control_b["development"] = dict(
+                    control_b["development"], selection=control_b["choice"]["uci"]
+                )
+                tied = select_experiments([control_a, control_b], "development")
+                assert tied["tie"] and tied["winner"] is None
                 assert revisions["f3e5"]["admission"]["status"] == "eligible"
                 assert (
                     revisions["f3e5"]["preparation"]["version"]
                     == "opening-preparation-inventory-v1"
                 )
-                assert revisions["f3e5"]["preparation"]["history"]["checked_games"] >= 1
+                first_history = revisions["f3e5"]["preparation"]["history"]
+                second_history = revisions["b1c3"]["preparation"]["history"]
+                assert first_history["checked_games"] >= 1
+                assert first_history["sample_binding"] == second_history["sample_binding"]
+                assert first_history["branches"]["alternative"]["plies"] > 0
+                from chess_coach.opening_revision_burden import burden
+
+                assert burden(revisions["f3e5"], revisions["b1c3"], None) is None
+                assert burden(revisions["b1c3"], revisions["b1c3"], "lower_not_seen_edges") is None
                 assert revision["owned_style"]["branches"][exemplar["played_uci"]]["games"] == 3
                 assert revision["public_style"]["f3e5"]["available"] == 0
                 assert revisions["b1c3"]["development"]["status"] == "provisional"
@@ -8037,6 +8103,35 @@ def _opening_fit_route(monkeypatch, tmp_path):
                             check()
                     finally:
                         absent.unlink()
+
+                    # A newer, previously absent owned projection is not in the
+                    # legacy course path list but changes this revision rationale.
+                    from chess_coach.opening_public_proof_files import _path as proof_attempt_path
+                    from chess_coach.style_projection_contract import PREFIX as STYLE_PREFIX
+
+                    envelopes = [
+                        json.loads(path.read_text())
+                        for path in recent_planning.glob(f"{STYLE_PREFIX}-*.json")
+                    ]
+                    projection_binding = next(
+                        value["binding"]
+                        for value in envelopes
+                        if value.get("payload") == prepared_style
+                    )
+                    absent_style = proof_attempt_path(
+                        recent_planning, projection_binding, 2, prefix=STYLE_PREFIX
+                    )
+                    assert not absent_style.exists()
+                    before_paths = source_fingerprint(selected_course["_paths"])
+                    check()
+                    try:
+                        absent_style.write_text("{}")
+                        absent_style.chmod(0o400)
+                        assert source_fingerprint(selected_course["_paths"]) == before_paths
+                        with pytest.raises(ValueError, match="projection changed"):
+                            check()
+                    finally:
+                        absent_style.unlink()
             assert hashlib.sha256(nomination_path.read_bytes()).hexdigest() == nomination_hash
             import chess_coach.opening_fork_nomination_source as nomination_source
 
@@ -8111,6 +8206,30 @@ def _opening_fit_route(monkeypatch, tmp_path):
             review_evidence(nomination_db, evidence_ids[0], decision="revoke", actor="fixture")
             withheld = exploration_report(nomination_db, recent_root, "learner", fork=True)
             assert withheld["fork_nomination"]["status"] == "withheld"
+
+            # A source change after rendering must not publish the stale result.
+            import os
+
+            source_stat = prefix_path.stat()
+            rendered = []
+
+            def alter_after_render(_value):
+                rendered.append(True)
+                os.utime(
+                    prefix_path, ns=(source_stat.st_atime_ns, source_stat.st_mtime_ns + 1_000_000)
+                )
+                return "rendered"
+
+            with pytest.raises(ValueError):
+                exploration_report(
+                    nomination_db,
+                    recent_root,
+                    "learner",
+                    fork=True,
+                    revision=True,
+                    render=alter_after_render,
+                )
+            assert rendered == [True]
             nomination_db.close()
 
     finally:

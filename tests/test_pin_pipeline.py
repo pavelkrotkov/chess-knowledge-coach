@@ -1172,6 +1172,17 @@ def _branch_target_workflow(tmp_path, monkeypatch):
         assert len({item["game_id"] for item in observations if item["outcome"] == "failure"}) == 2
         assert all(item["ply"] > occurrences[item["game_id"]]["ply"] for item in observations)
         assert target["public"]["status"] in {"matched", "provisional_match"}
+        revision = explore_report(db, root, "learner", fork=True, revision=True)[
+            "revision_judgments"
+        ]
+        reference = next(
+            item
+            for item in revision["reference_targets"]
+            if item["skill"] == "relative_pin" and item["material"]
+        )
+        assert reference["operation"] == "prevent" and reference["origin"] == "existing"
+        assert reference["material"]["move"] and reference["material"]["reply"]
+        assert reference["material"]["targets"] and reference["material"]["consequence"]
         assert {item["ply"] for item in result["scope_binding"]["occurrences"]} == {4, 8}
         assert result["source"]["ply"] == next(
             item["ply"]
@@ -1380,6 +1391,16 @@ def _branch_target_workflow(tmp_path, monkeypatch):
         assert cli_result["source"]["position_id"] == result["source"]["position_id"]
         assert cli_result["source"]["ply"] == result["source"]["ply"]
         assert cli_target["public"]["status"] == target["public"]["status"]
+        patch.setattr(sys, "argv", [*sys.argv[:-1], "--revision-judgments"])
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            cli.main()
+        judgment = json.loads(output.getvalue())["judgments"]
+        pin_reference = next(item for item in judgment["reference_targets"] if item["material"])
+        assert pin_reference["material"] == reference["material"]
+        assert pin_reference["skill"] == "relative_pin" and pin_reference["operation"] == "prevent"
+        assert judgment["reference_role"] == "not_an_alternative_experiment"
+        assert "reference" in judgment["rationale"]
         app = create_app(
             db_path=db_path,
             project_root=root,
@@ -1400,4 +1421,13 @@ def _branch_target_workflow(tmp_path, monkeypatch):
         assert b"2 independent games with misses" in page.data
         assert b"Public worked example" in page.data
         assert "no-store" in page.headers["Cache-Control"]
+        revision_page = client.get(
+            "/repertoire/explore?fork_nomination=revision",
+            base_url="https://coach.invalid",
+            headers={"Tailscale-User-Login": "fixture"},
+        )
+        assert revision_page.status_code == 200
+        assert b"Known reference-branch opportunities" in revision_page.data
+        assert pin_reference["material"]["move"].encode() in revision_page.data
+        assert pin_reference["material"]["reply"].encode() in revision_page.data
         assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before

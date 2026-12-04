@@ -63,6 +63,9 @@ def admitted(
             budget.check()
             if fingerprint(files) != before:
                 raise ValueError("opening source changed")
+            if "_revision_check" in first:
+                first["_revision_check"]()
+            budget.check()
 
         check()
         yield course, budget, check

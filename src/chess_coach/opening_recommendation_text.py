@@ -4,41 +4,33 @@ import io
 
 import chess.pgn
 
-
-def provenance(label, source):
-    return "{}: {}; license: {} ({}); preparation version: {}.".format(
-        label,
-        source["example"]["source"],
-        source["reference"]["license"],
-        source["reference"]["license_url"],
-        source["version"],
-    )
+from .opening_recommendation_sources import details as source_details
 
 
 def note(choice, item, report):
     judgments = report["revision_judgments"]
     nomination = report["fork_nomination"]
-    source = nomination["source"]
+    source = nomination.get("source")
     fit = item.get("fit", {}).get("status", "unknown").replace("_", " ")
     development = item.get("development", {}).get("status", "unknown")
     history = item.get("preparation", {}).get("history", {})
-    unseen = history.get("not_seen_edges")
+    unseen = (
+        history.get("not_seen_edges")
+        if source
+        else history.get("branches", {}).get("alternative", {}).get("not_seen_edges")
+    )
     count = "unknown" if unseen is None else str(unseen)
     alternatives = ", ".join(
         "{}: {}".format(row["choice"]["san"], row["admission"]["status"])
         for row in judgments["alternatives"]
     )
     san = choice["san"]
-    details = "Nominal control: {}. ".format(nomination["nominal_control"])
-    details += provenance("Public example after the recorded branch", source)
-    selected_source = item.get("development", {}).get("source")
-    if selected_source:
-        details += " " + provenance(
-            "Public example after the selected alternative", selected_source
-        )
+    details = source_details(nomination, judgments, item)
+    label = "fork-development evidence" if source else "targeted experiment evidence"
+    edges = "Preparation edges" if source else "Alternative edges"
     return (
         f"Selected by the learner: {san}. Conditional fit: {fit}; "
-        f"fork-development evidence: {development}. Preparation edges not seen in the checked "
+        f"{label}: {development}. {edges} not seen in the checked "
         f"sample: {count}. Compared alternatives: {alternatives}. These bounded observations "
         "do not establish opening causation, personal preference, or mastery. Unchecked work "
         "remains unknown; a provisional example is a learning experiment, not a diagnosis. "

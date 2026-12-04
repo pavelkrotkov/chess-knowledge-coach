@@ -1,6 +1,7 @@
 """Build a chosen, current recommendation from the existing revision course."""
 
 import time
+from functools import partial
 
 from .fact_fingerprint import canonical, digest
 from .opening_decision import inspect
@@ -13,6 +14,7 @@ from .opening_recommendation_selection import selection
 from .opening_recommendation_snapshot import rationale_snapshot
 from .opening_recommendation_text import annotate, note
 from .opening_revision_course import preview as course_preview
+from .opening_revision_output import finish as finish_revision
 from .opening_study_source import fingerprint
 
 SECONDS = 25
@@ -40,6 +42,7 @@ def legacy(db, root, learner, game_id, position_id, move, *, deadline=None, with
     budget.check()
     if current_paths != paths or fingerprint(paths) != before:
         raise ValueError("opening recommendation source changed")
+    finish_revision(db, root, learner, report, report["_target_confirm"])
     budget.check()
     payload = {
         "schema": SCHEMA,
@@ -54,7 +57,14 @@ def legacy(db, root, learner, game_id, position_id, move, *, deadline=None, with
         "chapters": chapters,
         "rationale": rationale,
         **(
-            {"_paths": paths, "_identity": identity, "_deadline": budget.expires}
+            {
+                "_paths": paths,
+                "_identity": identity,
+                "_deadline": budget.expires,
+                "_revision_check": partial(
+                    finish_revision, db, root, learner, report, report["_target_confirm"]
+                ),
+            }
             if with_identity
             else {}
         ),

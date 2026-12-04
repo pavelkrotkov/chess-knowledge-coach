@@ -61,4 +61,6 @@ def prepare(db, root, learner, report):
         alternatives[0]["uci"],
         budget.expires,
     )
+    report["_target_scope"] = scope
+    report["_target_session"] = session
     return _joined(db, learner, scope, session, budget, "played", selection)
