@@ -8076,7 +8076,14 @@ def _opening_fit_route(monkeypatch, tmp_path):
                 stale = exploration_report(
                     nomination_db, recent_root, "learner", fork=True, revision=True
                 )
-                assert stale["fork_nomination"]["reason"] == "current_public_fork_unavailable"
+                assert stale["branch_targets"] == {
+                    "status": "withheld",
+                    "reason": "source_or_deadline",
+                }
+                assert stale["fork_nomination"] == {
+                    "status": "withheld",
+                    "reason": "source_or_deadline",
+                }
                 assert (
                     stale["revision_judgments"]["reason"] == "current_fork_nomination_unavailable"
                 )

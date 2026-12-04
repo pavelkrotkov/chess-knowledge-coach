@@ -45,6 +45,8 @@ def _fork_targets(db, root, learner, result):
         PreviewDeadline,
     ):
         result["branch_targets"] = {"status": "withheld", "reason": "source_or_deadline"}
+        result["fork_nomination"] = {"status": "withheld", "reason": "source_or_deadline"}
+        return confirm
     result["fork_nomination"] = nomination(
         db, root, learner, result, shared=True, checked_items=checked_items
     )
