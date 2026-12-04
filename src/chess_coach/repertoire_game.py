@@ -1,10 +1,9 @@
 """Assemble an attributable game and its current opening provenance."""
 
-from .classification_inputs import opening_input
-from .fact_fingerprint import canonical, digest
 from .learner_identity import learner_color
 from .repertoire_positions import position_data
 from .repertoire_sources import reviewed_failures, structures
+from .repertoire_staleness import stale as _stale
 
 
 def _opening(db, game_id):
@@ -25,18 +24,6 @@ def _outcome(result, color):
     return "win" if (result == "1-0") == (color == "white") else "loss"
 
 
-def _stale(db, game_id, opening, *, graph=None):
-    if graph is None:
-        value = opening_input(db, game_id, opening["dataset_id"])
-    else:
-        value = opening_input(db, game_id, opening["dataset_id"], graph=graph)
-    if opening["pipeline_generation"] is not None:
-        value = digest(
-            canonical({"base": value, "pipeline_generation": opening["pipeline_generation"]})
-        )
-    return value != opening["input_hash"]
-
-
 def game_report(db, game, color, learner, *, graph_for=None):
     opening = _opening(db, game["id"])
     other = "black" if color == "white" else "white"
@@ -55,7 +42,7 @@ def game_report(db, game, color, learner, *, graph_for=None):
                 db,
                 game["id"],
                 opening,
-                graph=graph_for(opening["dataset_id"]) if graph_for else None,
+                graph_for=graph_for,
             )
             if opening
             else False

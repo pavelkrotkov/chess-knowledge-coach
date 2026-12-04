@@ -29,6 +29,296 @@ def game(white, black, moves, result="1-0", *, second=None):
 '''
 
 
+def _repertoire_prefix_controls(db, dataset, second, loads, graph_queries, monkeypatch):
+    """Compare report prefixes with full canonical hashes on the existing fixture."""
+    from collections import Counter
+    from types import SimpleNamespace
+
+    import chess_coach.classification_inputs as inputs
+    import chess_coach.repertoire as repertoire
+    import chess_coach.repertoire_fingerprint as prefix
+    import chess_coach.repertoire_game as game_module
+    import chess_coach.repertoire_graph_context as graph_context
+    import chess_coach.repertoire_staleness as staleness
+    import chess_coach.style_projection_graph as projection
+    from chess_coach.fact_fingerprint import canonical, digest
+    from chess_coach.opening_classification import classify_game
+    from chess_coach.recurrence_snapshot import read_snapshot
+    from chess_coach.style_projection_graph import graph_scope
+
+    connection = db.connection
+    node_id = connection.execute(
+        "SELECT id FROM opening_nodes WHERE dataset_id=? ORDER BY id LIMIT 1", (dataset,)
+    ).fetchone()[0]
+    connection.execute(
+        "UPDATE opening_nodes SET eco=NULL, name=? WHERE id=?",
+        ('Escaped "quote" ' + chr(92) + " slash " + chr(937), node_id),
+    )
+    connection.commit()
+    classify_game(
+        db, 2, version="test", source_url="cc0://test", classifier_version="scope-no-generation"
+    )
+    connection.commit()
+    moves = " ".join(
+        f"{number}. " + ("Nf3 Nf6" if number % 2 else "Ng1 Ng8") for number in range(1, 502)
+    )
+    imported = ingest_pgn(db, game("Learner", "Opponent", moves, result="*", second=4))
+    assert imported["games"] == 1 and imported["positions"] == 1002
+    long_game_id = connection.execute("SELECT MAX(id) FROM games").fetchone()[0]
+    classify_game(
+        db,
+        long_game_id,
+        version="test",
+        source_url="cc0://test",
+        classifier_version="scope-long-positions",
+    )
+    connection.commit()
+
+    real_game = repertoire.game_report
+    real_graph = inputs._opening_graph
+    real_input = staleness.opening_input
+    real_positions = inputs.position_input
+    real_canonical = prefix.canonical
+    real_factory = graph_context.fingerprints
+    builds, positions, bases = [], [], {}
+    active_dataset = [None]
+
+    def observed_canonical(value):
+        if type(value) is dict and set(value) == {"edges", "nodes"}:
+            builds.append(active_dataset[0])
+        return real_canonical(value)
+
+    def observed_positions(report_db, game_id):
+        rows = real_positions(report_db, game_id)
+        positions.append((game_id, rows))
+        return rows
+
+    def observed_factory(report_db, graphs, check):
+        callback = real_factory(report_db, graphs, check)
+
+        def observed(dataset_id, game_id, graph, scoped):
+            active_dataset[0] = dataset_id
+            try:
+                value = callback(dataset_id, game_id, graph, scoped)
+                bases[game_id] = (dataset_id, value)
+                return value
+            finally:
+                active_dataset[0] = None
+
+        return observed
+
+    def without_reuse(report_db, game_row, color, learner, *, graph_for=None):
+        return real_game(report_db, game_row, color, learner)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(prefix, "canonical", observed_canonical)
+        patch.setattr(inputs, "position_input", observed_positions)
+        patch.setattr(graph_context, "fingerprints", observed_factory)
+        with monkeypatch.context() as uncached:
+            uncached.setattr(repertoire, "game_report", without_reuse)
+            baseline = repertoire_report(db, "learner")
+        assert not builds
+        classified = [item for item in baseline["games"] if item["opening"]]
+        assert {item["opening"]["dataset_id"] for item in classified} == {dataset, second}
+        assert any(item["opening"]["pipeline_generation"] is None for item in classified)
+        assert any(item["opening"]["pipeline_generation"] is not None for item in classified)
+
+        loads.clear()
+        graph_queries.clear()
+        positions.clear()
+        bases.clear()
+        report = repertoire_report(db, "learner")
+        assert report == baseline
+        assert Counter(dataset_id for _, dataset_id in loads) == {dataset: 1, second: 1}
+        assert Counter(graph_queries) == {"nodes": 2, "edges": 2}
+        assert Counter(builds) == {dataset: 1, second: 1}
+        assert Counter(game_id for game_id, _ in positions) == Counter(
+            item["id"] for item in classified
+        )
+        for item in classified:
+            game_id = item["id"]
+            rows = next(rows for observed_id, rows in positions if observed_id == game_id)
+            expected_rows = [
+                list(row)
+                for row in connection.execute(
+                    "SELECT ply, fen FROM positions WHERE game_id=? ORDER BY ply", (game_id,)
+                )
+            ]
+            assert rows == expected_rows
+        assert any(
+            len(next(rows for game_id, rows in positions if game_id == item["id"]))
+            > len(item["line"])
+            for item in classified
+        )
+        long_game = next(item for item in classified if item["id"] == long_game_id)
+        long_rows = next(rows for game_id, rows in positions if game_id == long_game_id)
+        assert len(long_rows) == 1002 and len(long_game["moves"]) == 1000
+        assert long_game["positions_truncated"] is True
+
+        actual_graphs = {item: real_graph(db, item) for item in (dataset, second)}
+        assert any(
+            row[1] is None and 'Escaped "quote"' in row[2]
+            for row in actual_graphs[dataset]["nodes"]
+        )
+        for item in classified:
+            opening = item["opening"]
+            dataset_id = opening["dataset_id"]
+            old_base = real_input(db, item["id"], dataset_id, graph=actual_graphs[dataset_id])
+            assert bases[item["id"]] == (dataset_id, old_base)
+            wrapped = old_base
+            if opening["pipeline_generation"] is not None:
+                wrapped = digest(
+                    canonical(
+                        {"base": old_base, "pipeline_generation": opening["pipeline_generation"]}
+                    )
+                )
+            assert item["classification_stale"] == (wrapped != opening["input_hash"])
+            assert (
+                game_detail(db, "learner", item["id"])["classification_stale"]
+                == item["classification_stale"]
+            )
+
+        app = create_app(
+            db_path=db.path,
+            subject="learner",
+            actor="reviewer",
+            corpus="test",
+            login="login",
+            origin="https://coach.invalid",
+        )
+        builds.clear()
+        positions.clear()
+        bases.clear()
+        response = app.test_client().get(
+            "/repertoire",
+            base_url="https://coach.invalid",
+            headers={"Tailscale-User-Login": "login"},
+        )
+        assert response.status_code == 200 and b"/repertoire/games/1" in response.data
+        assert Counter(builds) == {dataset: 1, second: 1}
+        assert Counter(game_id for game_id, _ in positions) == Counter(
+            item["id"] for item in classified
+        )
+        assert set(bases) == {item["id"] for item in classified}
+
+        def augmented(report_db, dataset_id):
+            graph = real_graph(report_db, dataset_id)
+            return {**graph, "extra": "preserved", "positions": [[0, "override"]]}
+
+        fallbacks = []
+
+        def observed_input(report_db, game_id, dataset_id, *, graph=None):
+            fallbacks.append(game_id)
+            return real_input(report_db, game_id, dataset_id, graph=graph)
+
+        with monkeypatch.context() as unusual:
+            unusual.setattr(inputs, "_opening_graph", augmented)
+            unusual.setattr(staleness, "opening_input", observed_input)
+            with monkeypatch.context() as uncached:
+                uncached.setattr(repertoire, "game_report", without_reuse)
+                unusual_baseline = repertoire_report(db, "learner")
+            builds.clear()
+            fallbacks.clear()
+            assert repertoire_report(db, "learner") == unusual_baseline
+            assert not builds
+            assert Counter(fallbacks) == Counter(item["id"] for item in classified)
+
+        def shared_alias_case(shared_top, *, vanishing=False):
+            owned = {}
+            outcomes = []
+            seen = [0]
+            budget = SimpleNamespace(failed=False)
+
+            def owned_loader(report_db, dataset_id):
+                graph = real_graph(report_db, dataset_id)
+                owned[dataset_id] = graph
+                return graph
+
+            def scoped_game(report_db, game_row, color, learner, *, graph_for=None):
+                opening = game_module._opening(report_db, game_row["id"])
+                dataset_id = opening["dataset_id"]
+                if dataset_id != dataset:
+                    return real_game(report_db, game_row, color, learner, graph_for=graph_for)
+                seen[0] += 1
+                if seen[0] == 2:
+                    graph = owned[dataset]
+                    external = (
+                        graph if shared_top else {"nodes": graph["nodes"], "edges": graph["edges"]}
+                    )
+                    assert shared_top or (
+                        external is not graph and external["nodes"] is graph["nodes"]
+                    )
+
+                    class VanishingScope(dict):
+                        token = None
+
+                        def __getitem__(self, key):
+                            value = super().__getitem__(key)
+                            if vanishing:
+                                value["nodes"][0][2] += " via-mapping"
+                                self.token = projection.CURRENT.set(None)
+                            return value
+
+                    mapping = VanishingScope({dataset: external})
+                    with graph_scope(connection, mapping, budget):
+                        external["nodes"][0][2] += ' "inside"'
+                        try:
+                            result = real_game(
+                                report_db, game_row, color, learner, graph_for=graph_for
+                            )
+                            if vanishing:
+                                assert projection.CURRENT.get() is None
+                        finally:
+                            if vanishing and mapping.token is not None:
+                                projection.CURRENT.reset(mapping.token)
+                else:
+                    if seen[0] == 3:
+                        owned[dataset]["nodes"][0][2] += " after"
+                    result = real_game(report_db, game_row, color, learner, graph_for=graph_for)
+                graph = owned[dataset]
+                old_base = real_input(report_db, game_row["id"], dataset, graph=graph)
+                wrapped = old_base
+                if opening["pipeline_generation"] is not None:
+                    wrapped = digest(
+                        canonical(
+                            {
+                                "base": old_base,
+                                "pipeline_generation": opening["pipeline_generation"],
+                            }
+                        )
+                    )
+                assert result["classification_stale"] == (wrapped != opening["input_hash"])
+                outcomes.append(bases[game_row["id"]][1])
+                return result
+
+            bases.clear()
+            with monkeypatch.context() as alias:
+                alias.setattr(inputs, "_opening_graph", owned_loader)
+                alias.setattr(repertoire, "game_report", scoped_game)
+                repertoire_report(db, "learner")
+            assert seen[0] >= 3
+            assert outcomes[0] is not None and all(value is None for value in outcomes[1:])
+            assert not budget.failed
+
+        shared_alias_case(True)
+        shared_alias_case(False)
+        shared_alias_case(True, vanishing=True)
+        assert repertoire_report(db, "learner") == baseline
+
+        with read_snapshot(db):
+            graph = inputs.opening_graph(db, dataset)
+            second_graph = inputs.opening_graph(db, second)
+            unusual = {**graph, "extra": "preserved", "positions": [[0, "override"]]}
+            budget = SimpleNamespace(failed=False)
+            with graph_scope(connection, {dataset: unusual, second: second_graph}, budget):
+                with monkeypatch.context() as uncached:
+                    uncached.setattr(repertoire, "game_report", without_reuse)
+                    expected = repertoire_report(db, "learner")
+                builds.clear()
+                assert repertoire_report(db, "learner") == expected
+                assert not builds and not budget.failed
+
+
 def _repertoire_graph_controls(db, tmp_path, source, monkeypatch):
     """Exercise graph reuse against isolated copies of this workflow's actual data."""
     from collections import Counter
@@ -265,6 +555,7 @@ def _repertoire_graph_controls(db, tmp_path, source, monkeypatch):
                 next(g for g in mixed["games"] if g["id"] == 1)["opening"]["dataset_id"] == second
             )
             assert repertoire_report(other, "learner") == baseline
+            _repertoire_prefix_controls(clone, dataset, second, loads, graph_queries, monkeypatch)
     finally:
         clone.connection = connection
         connection.set_trace_callback(None)
