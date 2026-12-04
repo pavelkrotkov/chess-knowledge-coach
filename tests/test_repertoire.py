@@ -5108,6 +5108,11 @@ def _conditional_fit_workflow(
             origin="https://coach.invalid",
         )
         timed_client = timed_app.test_client()
+        # A copied database has its own identity and needs its own current projection.
+        for copied_path in (launch_path, goal_path, timed_path):
+            copied_style = prepare_style_projection(root, subject, database=copied_path)
+            assert copied_style["profile"]["early_center"]["observations"]
+            assert read_style_projection(root, subject, database=copied_path) == copied_style
         goal_tables = (
             "unified_sessions",
             "unified_session_events",
