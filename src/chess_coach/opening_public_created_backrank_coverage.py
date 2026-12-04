@@ -9,10 +9,10 @@ from .opening_public_mate_coverage import finish, record
 COUNTS = ("unknown_observations", "nominated", "positions_unvisited")
 
 
-def collect(db, rows, binding, move, start, deadline, result):
+def collect(db, rows, binding, move, start, deadline, result, *, inspector=inspect):
     for number, row in enumerate(rows):
         try:
-            item = inspect(db, row, binding, move, start, deadline)
+            item = inspector(db, row, binding, move, start, deadline)
         except (TimeoutError, sqlite3.OperationalError):
             if time.monotonic() < deadline:
                 raise

@@ -6,6 +6,8 @@ WINDOW = 36
 
 
 def bounds(ply, total, window):
+    if window == "terminal":
+        return max(ply + WINDOW, total - WINDOW + 1), total
     if window not in {"initial", "continuation"}:
         raise ValueError("invalid fork window")
     first = ply + (WINDOW if window == "continuation" else 0)

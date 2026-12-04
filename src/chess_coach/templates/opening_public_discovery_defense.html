@@ -1,0 +1,16 @@
+<h3>Prepared {{ proof_kind|replace("_", " ") }}</h3>
+<p>Each example is a recorded defense checked against a distinct legal quiet alternative. The alternative is a conditional witness, not evidence that the threat already existed. Other threats, later play, intent and overall safety remain unknown.</p>
+{% set policy = prepared.get(proof_kind ~ "_policy") if prepared else none %}
+{% if policy %}
+<p>The {{ policy.window }} window covers up to {{ policy.positions }} plies and {{ policy.games_per_branch }} games per branch. Each observation and its independent recheck retain their one-second limit and the shared preparation deadline.</p>
+{% for label, branch in (("Played", prepared.branches.played), ("Alternative", prepared.branches.alternative)) %}
+<section><h4>{{ label }} branch</h4>
+{% if branch.eligible is none %}<p>Matching context or preparation is unavailable; counts are unknown.</p>{% else %}
+<p>Eligible {{ branch.eligible }}, selected {{ branch.selected }}, games checked {{ branch.analyzed }}, supported {{ branch.supported }}, completed without supported example {{ branch.unsupported }}, censored {{ branch.censored }}, ended before the window {{ branch.ended_before_window }}, incomplete {{ branch.preparation_incomplete }}. These counts are per game; unresolved and unvisited positions remain unknown. A completed scan without an example is not proof of absence outside the inspected window.</p>
+{% if branch.example %}{% set witness = branch.example.certificate %}
+<p><a href="{{ branch.example.source }}">Public source example</a>, record {{ branch.example.record }}, ply {{ branch.example.ply }}. The recorded defense was {{ witness.played.san }}. The distinct legal witness {{ witness.witness.san }} permits the named discovery; {{ witness.defense.legal_replies|length }} legal immediate replies were checked for mate.</p>
+<p>{{ witness.boundary }}</p>
+{% else %}<p>No worked example is available in the bounded checks; unsupported or unsearched work remains unknown.</p>{% endif %}
+{% endif %}</section>{% endfor %}
+<p>Source: <a href="{{ prepared.reference.source_archive }}">public rated-game archive</a>, <a href="{{ prepared.reference.license_url }}">{{ prepared.reference.license }}</a>.</p>
+{% else %}<p>No current preparation is available for this pair and window. Coverage is unknown; preparation is an offline action.</p>{% endif %}

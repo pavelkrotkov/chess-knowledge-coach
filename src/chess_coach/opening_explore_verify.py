@@ -1,6 +1,7 @@
 """Verify a nominated opening decision and independent game identity."""
 
 from .mastery_game_lookup import decisions_for_game
+from .opening_branch_occurrence import record
 from .opening_decision_budget import classification
 from .opening_decision_catalog import catalog
 from .opening_decision_source import _history
@@ -9,7 +10,7 @@ from .opening_storage import position_key
 from .style_history_lines import history_safe
 
 
-def verify(db, learner, key, candidate, budget, cache):
+def verify(db, learner, key, candidate, budget, cache, *, _histories=None):
     game_id, position_id = candidate["game_id"], candidate["position_id"]
     if game_id not in cache:
         with budget.scope(snapshot=True):
@@ -28,13 +29,14 @@ def verify(db, learner, key, candidate, budget, cache):
         if not history_safe(board) or (context["learner_color"], position_key(board)) != key:
             raise ValueError("opening decision differs")
         identity = identities[position_id]
-        if (
-            identity["pre_move_fen"] != board.fen()
-            or identity["played_move"] != context["played_move"]
+        if (identity["pre_move_fen"], identity["played_move"]) != (
+            board.fen(),
+            context["played_move"],
         ):
             raise ValueError("game history differs")
         played = board.parse_uci(context["played_move"])
         choices = catalog(db, opening["dataset_id"], board, context["played_move"])
+        record(_histories, game_id, position_id, board)
     return {
         **candidate,
         "game_key": identity["game_key"],

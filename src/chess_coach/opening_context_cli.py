@@ -1,5 +1,6 @@
 """Read the selected private database without initializing it."""
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -31,3 +32,8 @@ def report(root, learner, database, *, choice=None, teaching=False):
         DeadlineConflict,
     ):
         return {"status": "unavailable", "reason": "source_or_deadline", "contexts": None}
+
+
+def rendered(root, learner, database, *, choice=None, teaching=False):
+    value = report(root, learner, database, choice=choice, teaching=teaching)
+    return json.dumps(value, indent=2)

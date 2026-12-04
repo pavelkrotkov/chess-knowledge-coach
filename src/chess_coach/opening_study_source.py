@@ -51,3 +51,15 @@ def pin_inputs(directory, root, paths, before, identity):
         raise ValueError("opening source changed")
     paths.extend(inputs(directory, identity, root))
     return fingerprint(paths)
+
+
+def confirm(paths, before, callback, budget, message="opening source changed"):
+    budget.check()
+    if fingerprint(paths) != before:
+        raise ValueError(message)
+    if callback is not None:
+        callback()
+    budget.check()
+    if fingerprint(paths) != before:
+        raise ValueError(message)
+    budget.check()

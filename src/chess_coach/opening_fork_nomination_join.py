@@ -5,9 +5,9 @@ from .opening_fork_nomination_owned import observations
 from .opening_fork_nomination_source import source
 
 
-def join(db, root, learner, report, branch, games):
+def join(db, root, learner, report, branch, games, *, shared=False, checked_items=None):
     budget = report["_budget"]
-    items = observations(db, learner, games, budget)
+    items = checked_items if shared else observations(db, learner, games, budget)
     if items is None:
         return {"status": "withheld", "reason": "evidence_unavailable_or_conflicting"}
     result = summary(items, binding_control(db, branch["exemplar"]["game_id"], budget))

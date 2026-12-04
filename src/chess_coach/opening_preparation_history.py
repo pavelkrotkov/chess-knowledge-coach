@@ -1,10 +1,16 @@
-"""Check a bounded sample of same-side, owner-verified game history."""
+"""Select and fingerprint one bounded original-history sample."""
+
+import os
 
 from .analysis_positions import decisions
+from .deep_selection_source import learner_key
+from .fact_fingerprint import canonical, digest
 from .opening_decision_budget import MAX_GAME_BYTES, MAX_POSITIONS
 from .opening_preparation_graph import _key
+from .opening_preparation_sample import project
 from .opening_storage import position_key
 from .style_schedule_budget import LIMIT as HISTORY_LIMIT
+from .style_schedule_budget import BudgetExceeded
 from .style_time_candidates import recent_games
 from .style_time_projection import VERSION as TIME_VERSION
 
@@ -43,43 +49,58 @@ def _checked_game(connection, game):
 
 # An observed move belongs to the checked game, not necessarily the learner.
 # Missing metadata or any skipped game prevents a negative coverage claim.
-def observed(db, learner, color):
+def sampled(db, learner, color, *, partial=False):
     games, flags = recent_games(db, learner, limit=MAX_GAMES, max_game_bytes=MAX_GAME_BYTES)
     positions, edges, checked, skipped = set(), set(), 0, 0
+    identities = []
     for game, side in games:
         if side != color:
             continue
-        values = _checked_game(db.connection, game)
+        identities.append((game["id"], game["projected_start"], digest(game["pgn"])))
+        try:
+            values = _checked_game(db.connection, game)
+        except BudgetExceeded:
+            if not partial:
+                raise
+            flags = {**flags, "history_incomplete": True}
+            break
         if values is None:
             skipped += 1
             continue
         positions.update(values[0])
         edges.update(values[1])
         checked += 1
-    return positions, edges, checked, skipped, flags
+    database = os.stat(db.path)
+    binding = digest(
+        canonical(
+            {
+                "database": [str(db.path), database.st_dev, database.st_ino],
+                "learner": learner_key(learner),
+                "color": color,
+                "games": identities,
+                "positions": sorted(positions),
+                "edges": sorted(edges),
+                "flags": flags,
+                "checked": checked,
+                "skipped": skipped,
+                "time_projection": TIME_VERSION,
+                "limits": [MAX_GAMES, MAX_POSITIONS, MAX_GAME_BYTES, HISTORY_LIMIT],
+            }
+        )
+    )
+    return positions, edges, checked, skipped, flags, binding
 
 
-def coverage(db, learner, color, graph):
-    positions, edges, checked, skipped, flags = observed(db, learner, color)
-    wanted_positions = set(graph["played"]["positions"]) | set(graph["alternative"]["positions"])
-    wanted_edges = set(graph["played"]["edges"]) | set(graph["alternative"]["edges"])
-    incomplete = skipped > 0 or any(flags.values())
-    covered_positions = len(wanted_positions & positions)
-    covered_edges = len(wanted_edges & edges)
-    return {
-        "status": "incomplete" if incomplete else "checked",
-        "checked_games": checked,
-        "skipped_games": skipped,
-        "covered_positions": covered_positions,
-        "covered_edges": covered_edges,
-        "not_seen_positions": None if incomplete else len(wanted_positions) - covered_positions,
-        "not_seen_edges": None if incomplete else len(wanted_edges) - covered_edges,
-        "time_projection": TIME_VERSION,
-        "limits": {
-            "games": MAX_GAMES,
-            "positions_per_game": MAX_POSITIONS,
-            "pgn_bytes": MAX_GAME_BYTES,
-            "history_steps": HISTORY_LIMIT,
-        },
-        "uncertainty": flags,
+def observed(db, learner, color):
+    return sampled(db, learner, color)[:5]
+
+
+def coverage(db, learner, color, graph, *, sample=None):
+    values = sample or sampled(db, learner, color)
+    limits = {
+        "games": MAX_GAMES,
+        "positions_per_game": MAX_POSITIONS,
+        "pgn_bytes": MAX_GAME_BYTES,
+        "history_steps": HISTORY_LIMIT,
     }
+    return project(graph, values, limits, TIME_VERSION)

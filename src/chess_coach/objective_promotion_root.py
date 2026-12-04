@@ -8,7 +8,7 @@ from .objective_promotion_scan import scan
 from .objective_short_judge import DeadlineBudget
 
 
-def evaluate(board, move, objective, clock, start, seconds, result):
+def evaluate(board, move, objective, clock, start, seconds, result, *, budget=None):
     if clock() - start > seconds:
         return unknown(result, "timeout")
     if move.promotion:
@@ -17,7 +17,7 @@ def evaluate(board, move, objective, clock, start, seconds, result):
         return {**result, "status": "incorrect", "reason": "not_immediate_promotion"}
     if objective != FORCE:
         return unknown(result, "unsupported_objective")
-    budget = DeadlineBudget(MAX_NODES, clock, start + seconds)
+    budget = budget if budget is not None else DeadlineBudget(MAX_NODES, clock, start + seconds)
     board.push(move)
     try:
         proof = scan(board, budget)

@@ -3,10 +3,11 @@
 import sqlite3
 
 from .opening_preparation import report as preparation
-from .opening_revision_evidence import candidate
-from .opening_revision_inputs import center
+from .opening_preparation_history import sampled
+from .opening_revision_development import development
 from .opening_revision_rank import fit
-from .style_schedule_budget import BudgetExceeded
+from .opening_revision_style import inputs as style_inputs
+from .style_schedule_budget import BudgetExceeded, history_budget
 from .tactical_course_budget import PreviewUnavailable
 from .tactical_course_deadline import PreviewDeadline
 
@@ -24,18 +25,7 @@ ERRORS = (
 )
 
 
-def development(db, root, learner, decision, row, budget):
-    try:
-        witness = candidate(db, root, learner, decision, row["choice"]["uci"], budget)
-    except ERRORS:
-        witness = None
-    if witness is None:
-        return {"status": "unknown", "reason": "current_candidate_certificate_unavailable"}
-    status = "supported" if witness["coverage_complete"] else "provisional"
-    return {"status": status, "source": witness, "selection": row["choice"]["uci"]}
-
-
-def inventory(db, root, learner, decision, row, budget):
+def inventory(db, root, learner, decision, row, budget, sample):
     try:
         _, _, _, result = preparation(
             db,
@@ -45,26 +35,34 @@ def inventory(db, root, learner, decision, row, budget):
             decision["position_id"],
             row["choice"]["uci"],
             deadline=budget.expires,
+            sample=sample,
         )
         return result
     except ERRORS:
         return {"status": "unknown", "reason": "preparation_unavailable"}
 
 
-def annotate(db, root, learner, report, nomination, decision, rows):
+def annotate(db, root, learner, report, decision, rows):
     budget = report["_budget"]
     eligible = [row for row in rows if row["admission"]["status"] == "eligible"]
     moves = [decision["played_uci"], *(row["choice"]["uci"] for row in eligible)]
-    try:
-        owned, public, index = center(
-            db, root, learner, decision, moves, nomination["nominal_control"], budget
-        )
-    except ERRORS:
-        owned, public, index = {"status": "unavailable"}, {}, None
+    nominal = report["branch_targets"]["nominal_control"]
+    owned, public, index = style_inputs(db, root, learner, report, decision, moves, nominal)
+    sample = _sample(db, learner, decision["color"], budget)
     for row in eligible:
-        row["fit"] = fit(decision, row, owned, public, nomination["nominal_control"])
-        row["development"] = development(db, root, learner, decision, row, budget)
-        if nomination["status"] == "provisional" and row["development"]["status"] == "supported":
-            row["development"]["status"] = "provisional"
-        row["preparation"] = inventory(db, root, learner, decision, row, budget)
+        row["fit"] = fit(decision, row, owned, public, nominal)
+        row["development"] = development(db, root, learner, report, row)
+        row["preparation"] = (
+            inventory(db, root, learner, decision, row, budget, sample)
+            if sample is not None
+            else {"status": "unknown", "reason": "history_unavailable"}
+        )
     return owned, public, index
+
+
+def _sample(db, learner, color, budget):
+    try:
+        with budget.scope(snapshot=False), history_budget(deadline=budget.expires):
+            return sampled(db, learner, color, partial=True)
+    except ERRORS:
+        return None

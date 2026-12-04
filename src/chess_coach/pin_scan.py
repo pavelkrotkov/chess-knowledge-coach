@@ -21,6 +21,7 @@ def scan(board, *, check=None, on_proof=None):
         tick()
         candidates.extend((move, pin) for pin in pins(board, move))
     if len(candidates) > MAX_PINS:
+        tick()
         move, pin = candidates[0]
         return {
             "proven": [],
@@ -33,7 +34,9 @@ def scan(board, *, check=None, on_proof=None):
                 }
             ],
         }
-    return _classify(board, candidates, check, on_proof)
+    result = _classify(board, candidates, check, on_proof)
+    tick()
+    return result
 
 
 def _classify(board, candidates, check, on_proof):

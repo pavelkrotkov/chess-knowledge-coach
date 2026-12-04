@@ -6,11 +6,11 @@ from .opening_fit_owned_summary import MIN_GAMES
 from .style_report import style_report
 
 
-def collect(db, learner, decision, moves):
+def collect(db, learner, decision, moves, *, projection=None):
     preliminary, limits = _relevant(db, learner)
     if preliminary["possible_games"] < MIN_GAMES:
         return {"status": "insufficient", "preliminary": preliminary, "limits": limits}
-    report = style_report(db, learner, max_games=GAME_LIMIT)
+    report = style_report(db, learner, max_games=GAME_LIMIT) if projection is None else projection
     groups, excluded = group(db, learner, decision, report["early_center"]["observations"], moves)
     if report["coverage"].get("boundary_tie"):
         for summary in groups.values():

@@ -5,9 +5,11 @@ import chess
 from .pin_geometry_ray import ray
 
 
-def existing(board):
+def existing(board, *, check=None):
     result = []
+    tick = check or (lambda: None)
     for attacker in chess.SQUARES:
+        tick()
         piece = board.piece_at(attacker)
         if (
             not piece
@@ -19,4 +21,5 @@ def existing(board):
             pin = ray(board, attacker, square)
             if pin:
                 result.append((attacker, pin))
+    tick()
     return result

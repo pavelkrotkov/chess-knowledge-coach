@@ -25,6 +25,16 @@
 {% else %}
 <p><a href="{{ url_for('repertoire_views.opening_explore', fork_nomination=1) }}">Check for a repeated fork opportunity</a></p>
 {% endif %}
+{% if report.branch_targets is defined %}
+{% set targets = report.branch_targets %}
+<h3>Owned targets and public opportunities</h3>
+<p>These bounded observations describe checked evidence; they do not show that an opening caused a mistake or establish mastery.</p>
+{% if targets.owned is defined %}
+<p>Scope: {{ targets.scope|replace("_", " ") }}; {{ targets.selected_games }} independently identified games. Evidence records examined: {{ targets.owned.examined }}; incomplete: {{ targets.owned.incomplete }}. Unvisited family checks remain unknown.</p>
+<ul>{% for item in targets.owned.targets %}<li>{{ item.skill|replace("_", " ") }} / {{ item.operation }}{% if item.origin %} / {{ item.origin }}{% endif %}: {{ item.status }}; {{ item.miss_games }} independent games with misses, {{ item.opportunities }} observations; public {{ item.public.status|replace("_", " ") }}.
+{% for observation in item.observations %}<a href="{{ url_for('views.evidence_detail', evidence_id=observation.id) }}">View owned evidence</a>{% endfor %}{% for match in item.public.families %} <a href="{{ match.source.source }}">Public worked example</a> (ply {{ match.source.ply }}).{% endfor %}</li>{% else %}<li>No target was established in the completed checks.</li>{% endfor %}</ul>
+{% else %}<p>Association unavailable: {{ targets.reason|replace("_", " ") }}.</p>{% endif %}
+{% endif %}
 {% if report.revision_judgments is defined %}{% include "opening_revision_judgments.html" %}{% elif report.fork_nomination is defined %}<p><a href="{{ url_for('repertoire_views.opening_explore', fork_nomination="revision") }}">Compare revision possibilities</a></p>{% endif %}
 <p>Latest verified-time sample: {{ report.sample }} attributable games; {{ report.scanned }} had bounded metadata inspected. Up to 100 games, first 40 plies, and learner moves from ply 4 are considered. Repeated metadata nominations: {{ report.nominations }}; checked {{ report.occurrences_checked }} occurrences across {{ report.groups_checked }} groups, within limits of eight and three. Duplicate identities: {{ report.duplicates }}; unavailable: {{ report.unavailable }}; deferred: {{ report.deferred }}. {% if report.partial %}Some nominations or checks were not completed.{% endif %}</p>
 <p>Sample limit reached: {{ report.coverage.game_limit_reached }}; boundary tie: {{ report.coverage.boundary_tie }}; verified-time candidates that failed recheck: {{ report.coverage.candidate_recheck_failed }}, including {{ report.coverage.oversized_pgn }} over the game-text limit. At least {{ report.coverage.unknown_time_lower_bound }} known-owner games have no verified time, and at least {{ report.coverage.unknown_ownership_global_lower_bound }} records have uncertain ownership or time; these are lower bounds.</p>

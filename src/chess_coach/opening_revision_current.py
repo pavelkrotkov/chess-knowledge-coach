@@ -28,7 +28,8 @@ def confirm(db, root, learner, report, nomination, decision, rows, states, index
         raise ValueError("opening comparison changed")
     if index is not None and locate(root, learner, "recent") != index:
         raise ValueError("public opening source changed")
-    _proof(db, root, learner, decision, nomination["source"], "played", budget)
+    if "source" in nomination:
+        _proof(db, root, learner, decision, nomination["source"], "played", budget)
     for row in rows:
         saved = row.get("development", {}).get("source")
         if saved is not None:

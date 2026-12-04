@@ -15,14 +15,15 @@ from .style_schedule_budget import BudgetExceeded, history_budget
 from .tactical_course_budget import SLICE_SECONDS, PreviewUnavailable
 
 VERSION = "opening-preparation-inventory-v1"
+_UNSET = object()
 
 
-def _history(db, learner, color, branches, budget):
+def _history(db, learner, color, branches, budget, sample):
     try:
         with budget.scope(snapshot=False):
             deadline = min(budget.expires, time.monotonic() + SLICE_SECONDS)
             with history_budget(deadline=deadline):
-                return coverage(db, learner, color, branches)
+                return coverage(db, learner, color, branches, sample=sample)
     except (BudgetExceeded, PreviewUnavailable, sqlite3.OperationalError):
         return {
             "status": "incomplete",
@@ -36,7 +37,7 @@ def _history(db, learner, color, branches, budget):
         }
 
 
-def report(db, root, learner, game_id, position_id, move, *, deadline=None):
+def report(db, root, learner, game_id, position_id, move, *, deadline=None, sample=_UNSET):
     budget = BrowserBudget(db)
     if deadline is not None:
         budget.expires = min(budget.expires, deadline)
@@ -47,7 +48,9 @@ def report(db, root, learner, game_id, position_id, move, *, deadline=None):
         with budget.scope(snapshot=False):
             opening, _, board = source(db, game_id, position_id, learner)
             branches = graph(board, experiment)
-        history = _history(db, learner, decision["color"], branches, budget)
+        history = _history(
+            db, learner, decision["color"], branches, budget, None if sample is _UNSET else sample
+        )
         binding = digest(
             canonical(
                 {

@@ -4,13 +4,11 @@ import sqlite3
 
 from .opening_public_capture_pv_current import verify as verify_capture_pv
 from .opening_public_capture_pv_policy import policy as capture_pv_policy
-from .opening_public_capture_pv_policy import selected as selected_capture_pv
 from .opening_public_defense_pv_policy import policy as defense_policy
-from .opening_public_defense_pv_policy import selected as selected_defense_pv
-from .opening_public_proof_current import confirm, selected
+from .opening_public_proof_current import confirm
+from .opening_public_proof_read_selection import qualified, select
 from .opening_public_proof_source import binding, check
 from .opening_public_proof_view import requested, view
-from .opening_public_protection_policy import selected as selected_protection
 from .style_schedule_budget import BudgetExceeded, history_budget
 from .tactical_study_path import planning
 
@@ -34,34 +32,18 @@ def lookup(
             identity, index = binding(
                 db, root, subject, game_id, position_id, alternative, deadline
             )
-        selectors = {
-            "defense_pv": selected_defense_pv,
-            "capture_pv": selected_capture_pv,
-            "protection": selected_protection,
-        }
-        selector = selectors.get(proof_kind)
-        if selector is not None:
-            value, legacy, full = selector(directory, identity, fork_window)
-        else:
-            value, legacy, full = selected(
-                directory, identity, root, subject, deadline, fork_window, kind=proof_kind
-            )
+        value, legacy, full = select(
+            directory, identity, root, subject, deadline, fork_window, proof_kind
+        )
         check(deadline)
+        if proof_kind == "pawn_endgame":
+            from .pawn_tables import verified_manifest
+
+            if verified_manifest() is None:
+                return None
         if value is None:
             return None
-        if proof_kind in {
-            "mate",
-            "pin",
-            "pawn_activity",
-            "short_mate",
-            "back_rank",
-            "created_backrank",
-            "anchored_backrank",
-            "skewer",
-            "double_mate",
-            "discovery_material",
-            "discovery_opportunity",
-        } and (full is None or proof_kind not in value["binding"]["policy"]):
+        if not qualified(proof_kind, value, full):
             return None
         pv_policies = {"defense_pv": defense_policy, "capture_pv": capture_pv_policy}
         if proof_kind in pv_policies:

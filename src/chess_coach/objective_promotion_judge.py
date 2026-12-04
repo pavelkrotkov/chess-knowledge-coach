@@ -9,7 +9,7 @@ from .objective_promotion_scope import reason as scope_reason
 from .objective_short_history import history_hash
 
 
-def judge(board, move, objective, clock, start, seconds, base):
+def judge(board, move, objective, clock, start, seconds, base, *, budget=None):
     reason = scope_reason(board, move, objective, clock, start, seconds)
     if reason:
         return unknown(base, reason)
@@ -26,4 +26,4 @@ def judge(board, move, objective, clock, start, seconds, base):
             "compute_timeout_seconds": seconds,
         },
     }
-    return evaluate(board, move, objective, clock, start, seconds, result)
+    return evaluate(board, move, objective, clock, start, seconds, result, budget=budget)

@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Prepared choice profile — Chess coach{% endblock %}
+{% block content %}
+<h2>Prepared choice profile</h2>
+{% if projection %}
+<p>Prepared {{ projection.prepared_at }}. {{ projection.scope }}. This is a descriptive, bounded sample, not personality, skill, mastery, or an opening recommendation.</p>
+<p>{{ projection.profile.sample_note }}</p>
+<p>{{ projection.profile.familiarity_note }} {{ projection.profile.trend_note }}</p>
+<p>Coverage: {{ projection.profile.coverage }}. Selection: {{ projection.profile.selection_counts }}.</p>
+<p>Check coverage: {{ projection.profile.checking_coverage }}. Protection coverage: {{ projection.profile.protection_coverage }}. Purpose coverage: {{ projection.profile.purpose_coverage.counts }}.</p>
+<p>{{ projection.profile.transition_method }} {{ projection.profile.center_method }}</p>
+<p>{{ projection.profile.checking_method }} {{ projection.profile.defense_method }} {{ projection.profile.protection_method }}</p>
+{% for name, dimension in projection.profile.dimensions.items() %}
+<section><h3>{{ name|replace("_", " ")|capitalize }}</h3>
+<p>Opportunities {{ dimension.opportunities }} across {{ dimension.games }} games; choices {{ dimension.choices }}; ambiguous {{ dimension.ambiguous }}; no contrast {{ dimension.no_contrast }}.
+{% if name == "protect_guard" %}No preference or trend is estimated.
+{% elif dimension.sufficient %}Sample direction: {{ dimension.direction }}.
+{% else %}Insufficient data for a direction.{% endif %}</p>
+<p>Recorded game-outcome context: {{ projection.profile.outcome_context[name] }}. One game is counted at most once per choice; games with multiple choices can overlap. Results do not establish cause or skill.</p>
+<ul>{% for row in dimension.strata %}<li>{{ row.field }}: {{ row.value }} — {{ row.opportunities }} opportunities in {{ row.games }} games; choices {{ row.choices }}; ambiguous {{ row.ambiguous }}; no contrast {{ row.no_contrast }}.</li>{% else %}<li>No comparable choices.</li>{% endfor %}</ul>
+{% if name != "protect_guard" %}{% if dimension.trend %}<p>Game-start groups: {{ dimension.trend.earlier.choices }} / {{ dimension.trend.later.choices }}; overlapping games do not establish decision order.</p>{% else %}<p>Trend unavailable.</p>{% endif %}{% endif %}
+</section>
+{% endfor %}
+<h3>Source decisions</h3>
+{% for item in projection.profile.observations %}
+<p><a href="{{ url_for('views.decision_detail', position_id=item.position_id) }}">Game {{ item.game_id }}, ply {{ item.ply }}</a>: {{ item.choices }}; result {{ item.game_outcome }}; same-search score gap {{ item.same_search_gap_cp if item.same_search_gap_cp is not none else 'unknown' }} cp. Allocations and scored continuations are descriptive, not proof of skill.</p>
+{% else %}<p>No supported source choices in this bounded sample.</p>{% endfor %}
+{% else %}
+<p>No current prepared choice profile is available. Run the offline style projection CLI with --prepare to refresh it.</p>
+{% endif %}
+{% endblock %}

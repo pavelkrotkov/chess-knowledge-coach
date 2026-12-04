@@ -2,6 +2,7 @@
 
 from .db import Database
 from .fact_fingerprint import canonical, digest
+from .style_projection_graph import graph as projection_graph
 
 
 def position_input(db: Database, game_id: int) -> list[list]:
@@ -14,6 +15,10 @@ def position_input(db: Database, game_id: int) -> list[list]:
 
 
 def opening_graph(db: Database, dataset_id: int) -> dict:
+    return projection_graph(db.connection, dataset_id, lambda: _opening_graph(db, dataset_id))
+
+
+def _opening_graph(db: Database, dataset_id: int) -> dict:
     nodes = [
         list(row)
         for row in db.connection.execute(

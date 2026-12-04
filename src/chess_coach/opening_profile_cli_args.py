@@ -3,6 +3,36 @@
 import argparse
 from pathlib import Path
 
+PROOF_KINDS = (
+    "fork",
+    "prevention",
+    "protection",
+    "capture_pv",
+    "defense_pv",
+    "mate",
+    "mate_defense",
+    "forcing_response",
+    "pin",
+    "pin_prevention",
+    "pawn_activity",
+    "pawn_endgame",
+    "rook_file",
+    "major_mate",
+    "short_mate",
+    "back_rank",
+    "created_backrank",
+    "anchored_backrank",
+    "skewer",
+    "skewer_prevention",
+    "king_shelter",
+    "double_mate",
+    "discovery_mate",
+    "discovery_material_prevention",
+    "discovery_mate_prevention",
+    "discovery_material",
+    "discovery_opportunity",
+)
+
 
 def parse():
     parser = argparse.ArgumentParser(description="Read a private, source-matched opening profile")
@@ -11,27 +41,12 @@ def parse():
     parser.add_argument("--position-id", required=True, type=int)
     parser.add_argument("--alternative", required=True)
     parser.add_argument("--reference", choices=("broadcast", "recent"), default="broadcast")
-    parser.add_argument("--fork-window", choices=("initial", "continuation"), default="initial")
+    parser.add_argument(
+        "--fork-window", choices=("initial", "continuation", "terminal"), default="initial"
+    )
     parser.add_argument(
         "--proof-kind",
-        choices=(
-            "fork",
-            "prevention",
-            "protection",
-            "capture_pv",
-            "defense_pv",
-            "mate",
-            "pin",
-            "pawn_activity",
-            "short_mate",
-            "back_rank",
-            "created_backrank",
-            "anchored_backrank",
-            "skewer",
-            "double_mate",
-            "discovery_material",
-            "discovery_opportunity",
-        ),
+        choices=PROOF_KINDS,
         default="fork",
     )
     mode = parser.add_mutually_exclusive_group()
@@ -79,6 +94,9 @@ def parse():
         action="store_const",
         const="defense_pv",
         help="Prepare bounded public defense consequences",
+    )
+    mode.add_argument(
+        "--integrated", action="store_true", help="Read the source-current integrated comparison"
     )
     mode.add_argument(
         "--recommendation-course", action="store_true", help="Read a source-bound selected revision"

@@ -626,7 +626,7 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypa
     assert b"Preview an opening revision course" in experiment.data
     course_url = experiment_url + "/course"
     assert client.get(course_url, base_url="https://coach.invalid").status_code == 403
-    import chess_coach.web_opening_course as course_view
+    import chess_coach.web_opening_course_select as course_view
     from chess_coach.tactical_course_budget import PreviewUnavailable
     from chess_coach.tactical_course_deadline import PreviewDeadline
 

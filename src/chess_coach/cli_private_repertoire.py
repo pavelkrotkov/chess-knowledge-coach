@@ -1,7 +1,5 @@
 """Run explicitly selected repertoire reports without initializing the database."""
 
-import json
-
 
 def _report(args):
     modes = (
@@ -13,13 +11,13 @@ def _report(args):
     if sum(modes) > 1:
         raise ValueError("select one repertoire mode")
     if args.unfamiliar_contexts or args.context_course is not None:
-        from .opening_context_cli import report
+        from .opening_context_cli import rendered
 
-        return report
+        return rendered
     if args.fork_nominations or args.revision_judgments:
-        from .opening_fork_nomination_cli import report
+        from .opening_fork_nomination_cli import rendered
 
-        return report
+        return rendered
     return None
 
 
@@ -36,5 +34,5 @@ def run(args):
         options["choice"] = args.context_course
         if args.context_teaching:
             options["teaching"] = True
-    print(json.dumps(report(args.project_root, args.learner, args.db, **options), indent=2))
+    print(report(args.project_root, args.learner, args.db, **options))
     return True

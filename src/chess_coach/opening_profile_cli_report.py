@@ -4,6 +4,7 @@ import time
 
 from .opening_decision import inspect
 from .opening_profile_cli_db import private_database
+from .opening_profile_cli_result import assemble
 from .opening_profile_source import profile
 
 
@@ -17,6 +18,7 @@ def report(
     *,
     fork_window="initial",
     proof_kind="fork",
+    render=None,
 ):
     with private_database(root, subject) as db:
         connection = db.connection
@@ -48,16 +50,8 @@ def report(
             )
         if connection.execute("PRAGMA data_version").fetchone()[0] != version:
             raise ValueError("opening decision changed")
-        result = {
-            "reference": reference,
-            "decision_ply": decision["ply"],
-            "color": decision["color"],
-            "played": played,
-            "alternative": other,
-        }
-        if reference == "recent":
-            result["public_preparation"] = prepared
-        return result
+        result = assemble(reference, decision, played, other, prepared)
+        return render(result, deadline, connection, version) if render is not None else result
 
 
 def preparation(root, subject, game_id, position_id, alternative):
@@ -70,56 +64,8 @@ def preparation(root, subject, game_id, position_id, alternative):
         return result
 
 
-def prepare_public(
-    root,
-    subject,
-    game_id,
-    position_id,
-    alternative,
-    *,
-    forks=False,
-    fork_window="initial",
-    prevent=False,
-    protection=False,
-    capture_pv=False,
-    defense_pv=False,
-    mate=False,
-    short_mate=False,
-    back_rank=False,
-    skewer=False,
-    double_mate=False,
-    discovery_material=False,
-    discovery_opportunity=False,
-    created_backrank=False,
-    anchored_backrank=False,
-    pin=False,
-    pawn_activity=False,
-):
+def prepare_public(root, subject, game_id, position_id, alternative, **options):
     from .opening_public_proof import prepare
 
     with private_database(root, subject) as db:
-        return prepare(
-            db,
-            root,
-            subject,
-            game_id,
-            position_id,
-            alternative,
-            forks=forks,
-            fork_window=fork_window,
-            prevent=prevent,
-            protection=protection,
-            capture_pv=capture_pv,
-            defense_pv=defense_pv,
-            mate=mate,
-            short_mate=short_mate,
-            back_rank=back_rank,
-            skewer=skewer,
-            double_mate=double_mate,
-            discovery_material=discovery_material,
-            discovery_opportunity=discovery_opportunity,
-            created_backrank=created_backrank,
-            anchored_backrank=anchored_backrank,
-            pin=pin,
-            pawn_activity=pawn_activity,
-        )
+        return prepare(db, root, subject, game_id, position_id, alternative, **options)

@@ -16,13 +16,17 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       UV_PYTHON_DOWNLOADS: never
+      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Validate commit input
         id: target
         env:
           TARGET_SHA: ${{ inputs.commit }}
+          WORKFLOW_SHA: ${{ github.workflow_sha }}
+          TRIGGER_SHA: ${{ github.sha }}
         run: |
           [[ "$TARGET_SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "Expected a lowercase 40-character commit SHA"; exit 1; }
+          test "$WORKFLOW_SHA" = "$TARGET_SHA" && test "$TRIGGER_SHA" = "$TARGET_SHA"
           echo "sha=$TARGET_SHA" >> "$GITHUB_OUTPUT"
       - name: Checkout exact commit
         uses: actions/checkout@v7
@@ -37,6 +41,7 @@ jobs:
           test -z "$(git status --porcelain --untracked-files=no)"
           echo "Commit: $(git rev-parse HEAD)"
           echo "Tree: $(git rev-parse 'HEAD^{tree}')"
+          echo "TARGET_TREE=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
           if ! test -f package-lock.json || ! test -f scripts/js-quality.cjs; then
             echo "Target requires package-lock.json and scripts/js-quality.cjs"
             exit 1
@@ -61,6 +66,7 @@ jobs:
           python="$RUNNER_TEMP/exact-python/python/bin/python3.12"
           echo "1e4461092175d186c4bcdb19ee2849a45d6e4d8d1f6a871e45f63418d52a4e35  $python" | sha256sum --check
           test "$("$python" --version)" = "Python 3.12.13"
+          uv lock --check --python "$python"
           uv sync --frozen --python "$python"
           echo "UV_PYTHON=$python" >> "$GITHUB_ENV"
           uv run --frozen --no-sync --python "$python" python -c 'import hashlib, pathlib, sys, chess_coach; p = pathlib.Path(sys.executable).resolve(); assert sys.version_info[:3] == (3, 12, 13); assert hashlib.sha256(p.read_bytes()).hexdigest() == "1e4461092175d186c4bcdb19ee2849a45d6e4d8d1f6a871e45f63418d52a4e35"; assert pathlib.Path(chess_coach.__file__).resolve().is_relative_to(pathlib.Path.cwd() / "src"); print("Verified Python:", p, sys.version)'
@@ -81,7 +87,10 @@ jobs:
           node scripts/js-quality.cjs
       - name: Limit collected test cases
         run: |
-          output=$(uv run --frozen --no-sync pytest --collect-only -o addopts= -q)
+          root=$(mktemp -d "$GITHUB_WORKSPACE/.xd-XXXXXX")
+          echo "CI_XDIST_ROOT=$root" >> "$GITHUB_ENV"
+          echo "CI_XDIST_IDS=$root/ids.json" >> "$GITHUB_ENV"
+          output=$(CI_XDIST_IDS="$root/ids.json" uv run --frozen --no-sync python -m pytest -p no:cacheprovider -p scripts.ci_partition --collect-only -o addopts= -q)
           count=$(printf '%s\n' "$output" | sed -nE 's/^([0-9]+) tests? collected.*/\1/p')
           echo "Collected cases: $count"
           test -n "$count" && test "$count" -le 200
@@ -90,7 +99,39 @@ jobs:
         env:
           TARGET_SHA: ${{ steps.target.outputs.sha }}
         run: |
-          uv run --frozen --no-sync pytest -vv -ra --junitxml="$RUNNER_TEMP/pytest-results.xml" --cov --cov-report=term-missing --cov-precision=2
+          CI_XDIST_RUN=1 uv run --frozen --no-sync python -m pytest -p no:cacheprovider -p scripts.ci_partition -n 2 --dist=loadfile --max-worker-restart=0 --basetemp="$CI_XDIST_ROOT/b" --junitxml="$RUNNER_TEMP/pytest-results.xml" -vv -ra --cov --cov-report=term-missing --cov-precision=2
+          uv run --frozen --no-sync python -m scripts.ci_partition_identity "$CI_XDIST_IDS" "$RUNNER_TEMP/pytest-results.xml"
+          sha256sum "$CI_XDIST_IDS" "$RUNNER_TEMP/pytest-results.xml"
+          uv run --frozen --no-sync python - "$CI_XDIST_IDS" "$RUNNER_TEMP/pytest-results.xml" <<'CI_METADATA_CHECK'
+          import copy, json, sys, xml.etree.ElementTree as ET
+          from scripts.ci_partition_identity import validate
+          expected = json.load(open(sys.argv[1], encoding="utf-8"))
+          original = ET.parse(sys.argv[2]).getroot()
+          def rejects(root):
+              try:
+                  validate(expected, ET.tostring(root))
+              except (ValueError, KeyError):
+                  return
+              raise SystemExit("CI metadata negative control was accepted")
+          root = copy.deepcopy(original)
+          parent = next(p for p in root.iter() if p.find("testcase") is not None)
+          parent.remove(parent.find("testcase")); rejects(root)
+          root = copy.deepcopy(original)
+          props = next(root.iter("testcase")).find("properties")
+          prop = next(p for p in props if p.get("name") == "ci_exact_nodeid")
+          props.remove(prop); rejects(root)
+          root = copy.deepcopy(original)
+          props = next(root.iter("testcase")).find("properties")
+          prop = next(p for p in props if p.get("name") == "ci_exact_nodeid")
+          props.append(copy.deepcopy(prop)); rejects(root)
+          root = copy.deepcopy(original)
+          ET.SubElement(next(root.iter("testcase")), "failure"); rejects(root)
+          root = copy.deepcopy(original)
+          props = next(root.iter("testcase")).find("properties")
+          next(p for p in props if p.get("name") == "ci_exact_nodeid").set("value", "unexpected-node")
+          rejects(root)
+          print("CI metadata negative controls: 5 passed")
+          CI_METADATA_CHECK
           uv run --frozen --no-sync python - "$RUNNER_TEMP/pytest-results.xml" <<'PYTEST_CHECK'
           import collections, sys, xml.etree.ElementTree as ET
           expected = {
@@ -116,4 +157,5 @@ jobs:
           PYTEST_CHECK
           uv run --frozen --no-sync coverage json -o - | uv run --frozen --no-sync python -c 'import json, sys; t = json.load(sys.stdin)["totals"]; covered = t["covered_lines"] + t["covered_branches"]; total = t["num_statements"] + t["num_branches"]; print(f"Raw coverage: {covered}/{total} ({100 * covered / total:.6f}%)" if total else "Empty coverage"); sys.exit(not total)'
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
+          test "$(git rev-parse 'HEAD^{tree}')" = "$TARGET_TREE"
           test -z "$(git status --porcelain --untracked-files=no)"

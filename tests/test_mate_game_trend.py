@@ -281,6 +281,8 @@ def test_short_mate_background_samples_resume_and_detect_changes(tmp_path, monke
         assert not inspect_skewer(alternative, "h1g1", time.monotonic() + 1, time.monotonic)[0][
             "played"
         ]
+        _named_skewer_prevention_workflow(patch)
+
         from chess_coach import skewer_sample_report as skewers_report
         from chess_coach import skewer_sample_scan as skewers_scan
         from chess_coach import skewer_sample_worker as skewers_worker
@@ -2347,3 +2349,198 @@ def test_short_mate_background_samples_resume_and_detect_changes(tmp_path, monke
     matched.connection.commit()
     assert fork_report(matched, "fixture_a", root)["comparison"] is None
     matched.close()
+
+
+def _named_skewer_prevention_workflow(monkeypatch):
+    """Exercise conditional capture evidence within the existing skewer workflow."""
+    import time
+    from dataclasses import FrozenInstanceError, replace
+
+    import chess
+
+    from chess_coach.skewer_prevention import assess, verify
+    from chess_coach.skewer_prevention_types import Request
+
+    white_setup = "4q3/7p/8/4k3/8/1b6/p6K/R7 w - - 7 1"
+    cases = (
+        (white_setup, ("a1a2",), "a2", "R", "e5", "e8", "q", "h7h6", "a2e2", "b3a2", "supported"),
+        (
+            "r7/P6k/1B6/8/4K3/8/7P/4Q3 b - - 7 1",
+            ("a8a7",),
+            "a7",
+            "r",
+            "e4",
+            "e1",
+            "Q",
+            "h2h3",
+            "a7e7",
+            "b6a7",
+            "supported",
+        ),
+        (white_setup, ("a1a2",), "a2", "R", "e5", "e8", "q", "h7h6", "a2e2", "h7h6", "refused"),
+        (
+            "4q3/7p/8/4k3/P7/1b6/p6K/R7 w - - 7 1",
+            ("a1a2",),
+            "a2",
+            "R",
+            "e5",
+            "e8",
+            "q",
+            "h7h6",
+            "a2e2",
+            "b3a4",
+            "refused",
+        ),
+        (white_setup, ("a1a2",), "a2", "R", "e5", "f8", "q", "h7h6", "a2e2", "b3a2", "refused"),
+        (
+            "4q3/7p/8/4k3/8/1b6/p6K/R1N5 w - - 7 1",
+            ("a1a2",),
+            "a2",
+            "R",
+            "e5",
+            "e8",
+            "q",
+            "h7h6",
+            "a2e2",
+            "b3a2",
+            "ambiguous",
+        ),
+        (
+            "4q3/1r5p/8/4k3/8/1b6/p5BK/R7 w - - 7 1",
+            ("a1a2",),
+            "a2",
+            "R",
+            "e5",
+            "e8",
+            "q",
+            "h7h6",
+            "a2e2",
+            "b3a2",
+            "ambiguous",
+        ),
+    )
+    outcomes, reasons = [], []
+    first = first_request = None
+    for (
+        setup,
+        prefix,
+        attacker,
+        symbol,
+        king,
+        rear,
+        rear_symbol,
+        anchor,
+        threat,
+        defense,
+        expected,
+    ) in cases:
+        board = chess.Board(setup)
+        before = board.fen(), tuple(board.move_stack)
+        for move in prefix:
+            board.push_uci(move)
+        assert board.halfmove_clock == 0
+        current = board.fen(), tuple(board.move_stack)
+        request = Request(
+            setup,
+            prefix,
+            current[0],
+            attacker,
+            symbol,
+            king,
+            rear,
+            rear_symbol,
+            anchor,
+            threat,
+            defense,
+        )
+        result = assess(request, deadline=time.monotonic() + 10)
+        assert result.status == expected
+        assert (board.fen(), tuple(board.move_stack)) == current
+        assert before == (chess.Board(setup).fen(), ())
+        outcomes.append(result.status)
+        reasons.append(result.reason)
+        if result.status == "supported":
+            certificate = result.certificate
+            assert certificate is not None and certificate.request == request
+            assert certificate.replies and all(item.exchange_tree for item in certificate.replies)
+            after = board.copy()
+            after.push_uci(anchor)
+            after.push_uci(threat)
+            assert {item.move for item in certificate.replies} == {
+                item.uci() for item in after.legal_moves
+            }
+            assert (
+                verify(request, certificate, deadline=time.monotonic() + 10).status == "supported"
+            )
+            if first is None:
+                first, first_request = certificate, request
+    assert outcomes == [
+        "supported",
+        "supported",
+        "refused",
+        "refused",
+        "refused",
+        "ambiguous",
+        "ambiguous",
+    ]
+    assert reasons[-2:] == ["recapture", "counterplay"]
+    assert first is not None and first_request is not None
+    assert len(first.replies) > 0
+
+    # Expiration inside the real exchange and its later counterplay scan is unknown.
+    import chess_coach.material_exchange as exchange_module
+    import chess_coach.skewer_game_consequence as consequence_module
+    import chess_coach.skewer_prevention_assess as prevention_module
+    import chess_coach.skewer_prevention_branches as branches_module
+
+    for module, name in (
+        (exchange_module, "recaptures"),
+        (consequence_module, "counterplay_reason"),
+        (prevention_module, "anchor_proof"),
+    ):
+        current_time = [0]
+        original = getattr(module, name)
+
+        def expire_inside(*args, _original=original, _name=name, _time=current_time, **kwargs):
+            if _name == "anchor_proof":
+                value = _original(*args, **kwargs)
+                _time[0] = 2
+                return value
+            _time[0] = 2
+            return _original(*args, **kwargs)
+
+        with monkeypatch.context() as interrupted:
+            interrupted.setattr(module, name, expire_inside)
+            result = assess(first_request, deadline=1, clock=lambda stamp=current_time: stamp[0])
+        assert result.status == "ambiguous" and result.reason == "deadline"
+
+    with monkeypatch.context() as limited:
+        limited.setattr(branches_module, "MAX_REPLIES", 0)
+        result = assess(first_request, deadline=time.monotonic() + 10)
+        assert result.status == "ambiguous" and result.reason == "skewer_unavailable"
+    with pytest.raises(FrozenInstanceError):
+        first.version = "changed"
+    with pytest.raises(FrozenInstanceError):
+        first.replies[0].net = 0
+    altered = replace(first.replies[0], net=first.replies[0].net + 1)
+    forged = replace(first, replies=(altered, *first.replies[1:]))
+    assert (
+        verify(first_request, forged, deadline=time.monotonic() + 10).reason
+        == "certificate_mismatch"
+    )
+    assert assess(first_request, deadline=0, clock=lambda: 0).reason == "deadline"
+    assert verify(first_request, first, deadline=0, clock=lambda: 0).status == "ambiguous"
+    missing_threat = replace(first_request, threat="a2a3")
+    assert assess(missing_threat, deadline=time.monotonic() + 10).status == "ambiguous"
+    illegal_anchor = replace(first_request, anchor="h7h4")
+    assert assess(illegal_anchor, deadline=time.monotonic() + 10).status == "ambiguous"
+    no_prefix = replace(first_request, prefix=(), current_fen=first_request.setup_fen)
+    assert assess(no_prefix, deadline=time.monotonic() + 10).status == "ambiguous"
+    fake_reset = replace(first_request, setup_fen=first_request.current_fen, prefix=())
+    assert assess(fake_reset, deadline=time.monotonic() + 10).status == "ambiguous"
+    wrong_clock = replace(
+        first_request, current_fen=first_request.current_fen.replace(" 0 1", " 7 1")
+    )
+    assert assess(wrong_clock, deadline=time.monotonic() + 10).status == "refused"
+    changed = replace(first_request, prefix=("a1b1",))
+    assert assess(changed, deadline=time.monotonic() + 10).status == "refused"

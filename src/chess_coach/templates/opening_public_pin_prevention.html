@@ -1,0 +1,18 @@
+<h3>Prepared public named pin prevention</h3>
+<p>Each example independently checks a named pin consequence and a different legal defense on the same original position. It does not establish overall safety, preference, a learner mistake, or compensation beyond the proof.</p>
+{% if prepared and prepared.pin_prevention_policy is defined %}
+<p>{{ prepared.pin_prevention_policy.window }} window: at most {{ prepared.pin_prevention_policy.positions }} positions and {{ prepared.pin_prevention_policy.games_per_branch }} games per branch; up to {{ prepared.pin_prevention_policy.root_limit_per_role }} nominated roots per role in {{ prepared.pin_prevention_policy.root_order }} order. Unvisited roots remain unknown.</p>
+{% for label, branch in (("Played", prepared.branches.played), ("Alternative", prepared.branches.alternative)) %}
+<section><h4>{{ label }} branch</h4>
+{% if branch.eligible is none %}<p>Matching context or preparation is unavailable; coverage is unknown.</p>{% else %}
+{% for name in ("existing", "created") %}{% set origin = branch.origins[name] %}
+<h5>{{ name|capitalize }} named threat</h5>
+{% if origin.eligible is none %}<p>Coverage unavailable: {{ origin.reason|default("unknown")|replace("_", " ") }}.</p>{% else %}
+<p>Eligible {{ origin.eligible }}; selected {{ origin.selected }}; analyzed {{ origin.analyzed }}; supported {{ origin.supported }}; unsupported {{ origin.unsupported }}; censored {{ origin.censored }}; ended before window {{ origin.ended_before_window }}; preparation incomplete {{ origin.preparation_incomplete }}; positions checked {{ origin.positions_inspected }}; nominated roots {{ origin.roots_nominated }}; positions unvisited {{ origin.positions_unvisited }}{% if origin.interrupted %}; interrupted{% endif %}{% if origin.proof_limit %}; proof limit reached{% endif %}. Counts can overlap.</p>
+{% if origin.example %}{% set value = origin.example %}
+<p><a href="{{ value.source }}">Public named pin example</a>, ply {{ value.ply }}: {{ value.recorded_san }} was recorded. {{ value.proof.bad.san }} allows the checked named consequence; {{ value.proof.good.san }} is a separately checked defense. The {{ value.proof.named.kind|replace("_", " ") }} binds attacker {{ value.proof.named.attacker }}, pinned piece {{ value.proof.named.pinned }} and rear {{ value.proof.named.rear }}.</p>
+<p>Original history SHA-256 {{ value.history_sha256 }}; full history SHA-256 {{ value.full_history_sha256 }}; record binding {{ value.record_hash }}.</p>
+{% else %}<p>No supported example in completed checks; absence and unvisited work remain unknown.</p>{% endif %}
+{% endif %}{% endfor %}{% endif %}</section>{% endfor %}
+<p>Verifier {{ prepared.pin_prevention_policy.verifier }}, created-pin proof limit {{ prepared.pin_prevention_policy.created_pin_proofs_per_branch }} per branch and {{ prepared.pin_prevention_policy.created_pin_proofs_per_preparation }} per preparation; {{ prepared.pin_prevention_policy.exchange_nodes }} exchange nodes and {{ prepared.pin_prevention_policy.exchange_plies }} plies. <a href="{{ prepared.reference.source_archive }}">Public source</a>, <a href="{{ prepared.reference.license_url }}">{{ prepared.reference.license }}</a>; index SHA-256 {{ prepared.pin_prevention_policy.index_sha256 }}.</p>
+{% else %}<p>No current named pin-prevention preparation is available; coverage is unknown.</p>{% endif %}

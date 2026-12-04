@@ -10,6 +10,7 @@ from .opening_public_proof_files import publish
 from .opening_public_proof_read import view
 from .opening_public_proof_request import normalize
 from .opening_public_proof_source import PROOF_SECONDS, SECONDS, binding
+from .opening_public_proof_specialized import select as select_specialized
 from .opening_public_proof_window import evaluate, select
 from .opening_queue_binding import ENGINE
 from .opening_queue_files import MAX_BYTES
@@ -45,6 +46,17 @@ def prepare(
     anchored_backrank=False,
     pin=False,
     pawn_activity=False,
+    major_mate=False,
+    rook_file=False,
+    pawn_endgame=False,
+    mate_defense=False,
+    forcing_response=False,
+    discovery_mate=False,
+    pin_prevention=False,
+    skewer_prevention=False,
+    discovery_material_prevention=False,
+    discovery_mate_prevention=False,
+    king_shelter=False,
 ):
     kind = normalize(
         forks,
@@ -53,7 +65,20 @@ def prepare(
         capture_pv,
         defense_pv,
         mate,
-        fork_window,
+        "initial"
+        if any(
+            (
+                mate_defense,
+                forcing_response,
+                discovery_mate,
+                pin_prevention,
+                skewer_prevention,
+                discovery_material_prevention,
+                discovery_mate_prevention,
+                king_shelter,
+            )
+        )
+        else fork_window,
         short_mate=short_mate,
         back_rank=back_rank,
         skewer=skewer,
@@ -64,6 +89,21 @@ def prepare(
         anchored_backrank=anchored_backrank,
         pin=pin,
         pawn_activity=pawn_activity,
+        major_mate=major_mate,
+        rook_file=rook_file,
+        pawn_endgame=pawn_endgame,
+    )
+    kind = select_specialized(
+        kind,
+        fork_window,
+        mate=mate_defense,
+        forcing=forcing_response,
+        discovery=discovery_mate,
+        pin=pin_prevention,
+        skewer=skewer_prevention,
+        material_defense=discovery_material_prevention,
+        mate_defense=discovery_mate_prevention,
+        shelter=king_shelter,
     )
     pv_mode = kind in {"capture_pv", "defense_pv"}
     start = time.monotonic()
@@ -107,6 +147,11 @@ def prepare(
 
         def recheck():
             # The source can change during record checks, so confirm it last.
+            if kind == "pawn_endgame":
+                from .pawn_tables import verified_manifest
+
+                if verified_manifest() is None:
+                    raise ValueError("pawn proof resources changed")
             if pv_mode:
                 verify_capture_pv(index, identity, result, deadline)
             confirm(

@@ -1,15 +1,20 @@
 """Report a private opening profile without initializing the database."""
 
-import json
 import os
+import time
 
 from .opening_profile_cli_args import parse as parse_arguments
-from .opening_profile_cli_report import preparation, prepare_public, report
+from .opening_profile_cli_modes import read_mode
+from .opening_profile_cli_report import prepare_public
+from .opening_public_proof_window import validate_window
+from .opening_public_skewer_prevention_cli_output import output
 
 
 def main():
+    started = time.monotonic()
     args = parse_arguments()
     try:
+        validate_window(args.proof_kind, args.fork_window)
         arguments = (
             args.project_root,
             os.environ["CHESS_SUBJECT"],
@@ -17,6 +22,7 @@ def main():
             args.position_id,
             args.alternative,
         )
+        rendered = False
         if args.prepare_public:
             if args.reference != "recent":
                 raise ValueError("recent reference required")
@@ -28,31 +34,40 @@ def main():
                 protection=args.prepare_public == "protection",
                 capture_pv=args.prepare_public == "capture_pv",
                 defense_pv=args.prepare_public == "defense_pv",
-                mate=args.proof_kind == "mate",
-                short_mate=args.proof_kind == "short_mate",
-                back_rank=args.proof_kind == "back_rank",
-                skewer=args.proof_kind == "skewer",
-                double_mate=args.proof_kind == "double_mate",
-                discovery_material=args.proof_kind == "discovery_material",
-                discovery_opportunity=args.proof_kind == "discovery_opportunity",
-                created_backrank=args.proof_kind == "created_backrank",
-                anchored_backrank=args.proof_kind == "anchored_backrank",
-                pin=args.proof_kind == "pin",
-                pawn_activity=args.proof_kind == "pawn_activity",
+                **{
+                    kind: args.proof_kind == kind
+                    for kind in (
+                        "mate",
+                        "mate_defense",
+                        "forcing_response",
+                        "short_mate",
+                        "back_rank",
+                        "skewer",
+                        "skewer_prevention",
+                        "king_shelter",
+                        "double_mate",
+                        "discovery_mate",
+                        "discovery_material_prevention",
+                        "discovery_mate_prevention",
+                        "discovery_material",
+                        "discovery_opportunity",
+                        "created_backrank",
+                        "anchored_backrank",
+                        "pin",
+                        "pin_prevention",
+                        "pawn_activity",
+                        "rook_file",
+                        "major_mate",
+                        "pawn_endgame",
+                    )
+                },
             )
-        elif args.recommendation_course:
-            from .opening_recommendation_cli import report as recommendation
-
-            value = recommendation(*arguments)
-        elif args.preparation:
-            value = preparation(*arguments)
         else:
-            value = report(
-                *arguments, args.reference, fork_window=args.fork_window, proof_kind=args.proof_kind
-            )
+            value, rendered = read_mode(args, arguments, started)
+        encoded = output(value, args.proof_kind, rendered)
     except Exception:
         raise SystemExit("Opening profile unavailable.") from None
-    print(json.dumps(value, indent=2))
+    print(encoded)
 
 
 if __name__ == "__main__":

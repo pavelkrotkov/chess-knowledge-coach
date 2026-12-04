@@ -1011,3 +1011,21 @@ This checks the retained intent and frozen course, then finds and verifies the
 uniquely marked private Study. If the marker is missing or ambiguous, the create
 remains unresolved; retain the intent and investigate before trying again. The
 command does not create a Study or upload the stale course.
+
+
+### Prepared owned style choices
+
+Prepare a private, bounded observation offline with the existing project environment:
+
+```sh
+python -m chess_coach.ops_style_projection --project-root PROJECT --learner LEARNER --prepare
+```
+
+The same command without `--prepare` reads a current preparation without recomputing
+proofs. The authenticated private page is `/style-choices/prepared`. A missing, stale,
+oversized, or timed-out preparation is unavailable until an offline refresh; it is not
+negative evidence. The result describes the source and bounded observations at preparation
+time, not a guarantee that a later proof run would reproduce every time-limited outcome.
+Readers have a 12-second and 128-KiB limit. Inputs are bounded before materialization,
+including a 1-MiB SQLite record ceiling and a 64-MiB configured-engine file ceiling.
+The existing `/style-choices` route remains unchanged.

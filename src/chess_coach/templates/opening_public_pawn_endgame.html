@@ -1,0 +1,16 @@
+<h3>Prepared public later pawn endgames</h3>
+<p>These original-history observations compare bounded win, draw, and loss results. They do not establish prevalence, a forced promotion, or that any promotion wins.</p>
+{% if prepared and prepared.pawn_endgame_policy is defined %}
+<p>The terminal later window covers the last at most 36 plies after the first 36 plies following the opening decision. Earlier later-phase plies are uninspected.</p>
+{% for label, branch in (("Played", prepared.branches.played), ("Alternative", prepared.branches.alternative)) %}
+<section><h4>{{ label }} branch</h4>
+{% if branch.eligible is none %}<p>Matching context or preparation is unavailable; counts are unknown.</p>{% else %}
+<p>Eligible: {{ branch.eligible }}; selected: {{ branch.selected }}; analyzed: {{ branch.analyzed }}; applicable: {{ branch.applicable }}; supported: {{ branch.supported }}; unsupported: {{ branch.unsupported }}; censored: {{ branch.censored }}; ended before the later window: {{ branch.ended_before_window }}; incomplete: {{ branch.preparation_incomplete }}; {% if branch.interrupted %}proof deadline interrupted this branch; {% endif %}earlier later-phase plies uninspected: {{ branch.skipped_later_plies }}; later-window candidate positions left uninspected: {{ branch.uninspected_candidates }}. Counts can overlap.</p>
+{% if branch.example %}
+<p><a href="{{ branch.example.source }}">Public example</a>, record {{ branch.example.record }}, ply {{ branch.example.ply }}; the recorded move was {{ branch.example.recorded_san }}. The independently checked mover result is {{ branch.example.proof.lower }} (win 1, draw 0, loss -1).</p>
+<ul>{% for option in branch.example.proof.alternatives %}<li>{{ option.move.san }}: {% if option.status == "complete" %}{{ option.result }} the result{% else %}result unknown{% endif %}{% if option.promotion is defined %}; {{ option.promotion_objective|replace("_", " ") }}: {{ option.promotion }}{% endif %}.</li>{% endfor %}</ul>
+<p>King opposition is descriptive. Other positions and unresolved alternatives remain unknown.</p>
+{% else %}<p>No supported example was found in the completed checks; unresolved and uninspected play remains unknown.</p>{% endif %}
+{% endif %}</section>{% endfor %}
+<p>Source: <a href="{{ prepared.reference.source_archive }}">public rated-game archive</a>, <a href="{{ prepared.reference.license_url }}">{{ prepared.reference.license }}</a>.</p>
+{% else %}<p>No current pawn-endgame preparation is available for this pair. Coverage is unknown; preparation is an offline action.</p>{% endif %}

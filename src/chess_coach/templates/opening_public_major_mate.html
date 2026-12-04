@@ -1,0 +1,16 @@
+<h3>Prepared public major-piece mates</h3>
+<p>A rook or queen gives check in these locally verified terminal mates. A recorded line reaches mate as played; it does not prove forced conversion or grade other moves.</p>
+{% if prepared and prepared.major_mate_policy is defined %}
+<p>The {{ prepared.major_mate_policy.window }} window covers at most {{ prepared.major_mate_policy.positions }} plies and {{ prepared.major_mate_policy.games_per_branch }} independent games per branch. Later or uninspected play remains unknown.</p>
+{% for label, branch in (("Played", prepared.branches.played), ("Alternative", prepared.branches.alternative)) %}
+<section><h4>{{ label }} branch</h4>
+{% if branch.eligible is none %}<p>Matching context or preparation is unavailable; counts are unknown.</p>{% else %}
+<p>Eligible: {{ branch.eligible }}; excluded by context: {{ branch.excluded_context }}; unknown context: {{ branch.unknown_context }}; selected: {{ branch.selected }}; analyzed: {{ branch.analyzed }}; with a rook or queen for the side to move: {{ branch.applicable }}; with a supported example: {{ branch.supported }}; unsupported: {{ branch.unsupported }}; censored: {{ branch.censored }}; ended before the window: {{ branch.ended_before_window }}; preparation incomplete: {{ branch.preparation_incomplete }}{% if branch.interrupted %}; preparation was interrupted{% endif %}. Counts may overlap.</p>
+{% if branch.example %}<p><a href="{{ branch.example.source }}">Public example</a>, record {{ branch.example.record }}, ply {{ branch.example.ply }}. Recorded move: {{ branch.example.recorded_san }}.</p>
+{% if branch.example.alternatives %}<p>Legal immediate major-piece mates: {% for answer in branch.example.alternatives %}{{ answer.san }}{% if not loop.last %}, {% endif %}{% endfor %}. The recorded move is not graded.</p>{% endif %}
+{% if branch.example.recorded_line %}<p>The recorded legal continuation reached mate in {{ branch.example.recorded_line.plies }} plies: {{ branch.example.recorded_line.san|join(' ') }}. This is one played line, not a forced conversion.</p>{% endif %}
+{% else %}<p>No supported example is available in the completed checks; unsearched and unresolved positions remain unknown.</p>{% endif %}
+{% endif %}</section>{% endfor %}
+<p>Source: <a href="{{ prepared.reference.source_archive }}">public rated-game archive</a>, <a href="{{ prepared.reference.license_url }}">{{ prepared.reference.license }}</a>.</p>
+{% else %}<p>No current major-piece mate preparation is available for this pair. Coverage is unknown; preparation is an offline action.</p>{% endif %}
+<p>Canonical king-and-queen or king-and-rook practice is separate teaching material; it does not count as an observed public-game example. Explore the <a href="{{ url_for('views.library') }}">practice library</a>.</p>

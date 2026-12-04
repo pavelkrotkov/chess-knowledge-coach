@@ -11,17 +11,22 @@ from .style_time_query import load_game
 
 
 def comparisons(db, root, learner, decision, budget):
-    return statuses(db, root, learner, decision, deadline=budget.expires, budget=budget)
+    try:
+        return statuses(db, root, learner, decision, deadline=budget.expires, budget=budget)
+    except RuntimeError as error:
+        if str(error) != "deep engine is unavailable":
+            raise
+        raise ValueError("opening comparison unavailable") from None
 
 
-def center(db, root, learner, decision, moves, nominal, budget):
+def center(db, root, learner, decision, moves, nominal, budget, projection):
     index = locate(root, learner, "recent")
     with budget.scope(snapshot=False):
         game = load_game(db.connection, decision["game_id"])
         if verified(game, learner) != decision["color"] or control(game) != nominal:
             raise ValueError("opening context changed")
     with _owned_scope(db, budget):
-        owned = collect(db, learner, decision, moves)
+        owned = collect(db, learner, decision, moves, projection=projection)
     public = samples(index, decision, moves, nominal, budget, "recent")
     budget.check()
     if locate(root, learner, "recent") != index:

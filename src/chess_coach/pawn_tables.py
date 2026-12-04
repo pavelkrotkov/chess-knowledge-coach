@@ -23,16 +23,29 @@ def _verified(path, info):
     )
 
 
-def open_verified(directory=DIRECTORY):
-    """Return an open tablebase, or None if any required resource is unavailable."""
+def verified_manifest(directory=DIRECTORY):
+    """Recheck the pinned manifest and every allowlisted table."""
     try:
         with (directory / "manifest.json").open("rb") as stream:
             raw = stream.read(4097)
         if hashlib.sha256(raw).hexdigest() != MANIFEST_SHA256:
             return None
         manifest = json.loads(raw)
-        if not all(_verified(directory / name, info) for name, info in manifest.items()):
-            return None
+        return (
+            manifest
+            if all(_verified(directory / name, info) for name, info in manifest.items())
+            else None
+        )
+    except (OSError, ValueError, TypeError, KeyError):
+        return None
+
+
+def open_verified(directory=DIRECTORY):
+    """Return an open tablebase, or None if any required resource is unavailable."""
+    manifest = verified_manifest(directory)
+    if manifest is None:
+        return None
+    try:
         # add_directory would accept unverified extra tables; add only allowlisted files.
         tablebase = chess.syzygy.Tablebase(max_fds=4)
         for name in manifest:
