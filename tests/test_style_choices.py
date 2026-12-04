@@ -1509,7 +1509,12 @@ def test_duplicate_imports_do_not_count_as_independent_games(monkeypatch, tmp_pa
     _short_mate_index_workflow(tmp_path, monkeypatch)
     _immediate_mate_index_workflow(tmp_path, monkeypatch)
     _mate_defense_index_workflow(tmp_path, monkeypatch)
-    _opening_fit_route(monkeypatch, tmp_path)
+    import os
+
+    if os.environ.get("CHESS_COACH_812_DIAGNOSTIC") == "1":
+        _opening_fit_diagnostic(monkeypatch, tmp_path)
+    else:
+        _opening_fit_route(monkeypatch, tmp_path)
     _forcing_response_index_workflow(tmp_path, monkeypatch)
 
 
@@ -5140,6 +5145,158 @@ def _forcing_response_index_workflow(tmp_path, monkeypatch):
         assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
 
 
+def _opening_fit_diagnostic(monkeypatch, tmp_path):
+    """Trace only bounded scalar outcomes from the actual selected workflow."""
+    import sys
+    import time
+    from collections import deque
+    from contextlib import contextmanager
+    from typing import Any
+
+    import chess_coach.opening_recommendation_preview as recommendation
+    import chess_coach.opening_revision_output as revision_output
+    import chess_coach.opening_revision_style as revision_style
+    import chess_coach.opening_study_current as study_current
+    import chess_coach.style_projection_read as projection_read
+
+    events = deque(maxlen=100)
+    absent = object()
+    state: dict[str, Any] = {
+        "phase": "standalone",
+        "deadline": None,
+        "expected": absent,
+        "total": 0,
+        "admissions": 0,
+        "entered": 0,
+        "yielded": 0,
+        "first": 0,
+        "second": 0,
+    }
+    started = time.monotonic()
+
+    def event(stage, outcome):
+        now = time.monotonic()
+        deadline = state["deadline"]
+        state["total"] += 1
+        events.append(
+            (
+                state["phase"],
+                stage,
+                outcome,
+                round(now - started, 3),
+                None if deadline is None else round(deadline - now, 3),
+            )
+        )
+
+    def passthrough(stage, function):
+        def call(*args, **kwargs):
+            previous = state["deadline"]
+            if stage == "read":
+                state["deadline"] = kwargs.get("deadline")
+            event(stage, "start")
+            try:
+                result = function(*args, **kwargs)
+                outcome = "none" if result is None else "present"
+                if stage == "confirmed":
+                    outcome = result is not None
+                if stage == "read" and state["expected"] is not absent:
+                    outcome = "equal" if result == state["expected"] else "different"
+                    if result is None:
+                        outcome = "none_equal" if result == state["expected"] else "none_different"
+                event(stage, outcome)
+                return result
+            except Exception as error:
+                event(stage, type(error).__name__)
+                raise
+            finally:
+                state["deadline"] = previous
+
+        return call
+
+    current_style = revision_output._style_current
+
+    def style_check(db, root, learner, report):
+        previous = state["expected"]
+        confirmation = report.get("_style_confirmation")
+        state["expected"] = confirmation[1] if confirmation is not None else absent
+        try:
+            return passthrough("style_check", current_style)(db, root, learner, report)
+        finally:
+            state["expected"] = previous
+
+    current = study_current.current
+
+    def tracked_current(*args, **kwargs):
+        previous = state["phase"]
+        is_first = kwargs.get("with_identity", False)
+        state["phase"] = "first" if is_first else "second"
+        state["first" if is_first else "second"] += 1
+        try:
+            result = passthrough("current", current)(*args, **kwargs)
+            state["phase"] = "initial_guard" if not is_first else previous
+            return result
+        except Exception:
+            state["phase"] = previous
+            raise
+
+    original_admitted = study_current.admitted
+
+    @contextmanager
+    def tracked_admitted(*args, **kwargs):
+        previous = state["phase"]
+        state["phase"] = "admission_enter"
+        state["admissions"] += 1
+        event("admitted", "start")
+        try:
+            with original_admitted(*args, **kwargs) as value:
+                state["entered"] += 1
+                event("admitted", "entered")
+                state["phase"] = "after_yield"
+                state["yielded"] += 1
+                yield value
+        except Exception as error:
+            event("admitted", type(error).__name__)
+            raise
+        finally:
+            event("admitted", "exit")
+            state["phase"] = previous
+
+    def mark(stage):
+        state["phase"] = stage
+        event("intentional_mutation", True)
+
+    with monkeypatch.context() as diagnostic:
+        read = passthrough("read", projection_read.read)
+        diagnostic.setattr(projection_read, "read", read)
+        diagnostic.setattr(revision_style, "projection_read", read)
+        for stage in ("capture", "latest", "confirmed"):
+            diagnostic.setattr(
+                projection_read, stage, passthrough(stage, getattr(projection_read, stage))
+            )
+        diagnostic.setattr(revision_output, "_style_current", style_check)
+        diagnostic.setattr(
+            recommendation, "legacy", passthrough("recommendation", recommendation.legacy)
+        )
+        diagnostic.setattr(study_current, "current", tracked_current)
+        diagnostic.setattr(study_current, "admitted", tracked_admitted)
+        diagnostic.setattr(
+            sys.modules[__name__], "_opening_fit_diagnostic_marker", mark, raising=False
+        )
+        try:
+            _opening_fit_route(monkeypatch, tmp_path)
+        except Exception as error:
+            error.add_note("whole-route projection diagnostic emitted in captured output")
+            raise
+        finally:
+            dropped = max(0, state["total"] - len(events))
+            print(
+                f"projection diagnostic: {list(events)}; total={state['total']}; "
+                f"overflow={dropped > 0}; dropped={dropped}; "
+                f"admissions={state['admissions']}; entered={state['entered']}; "
+                f"yielded={state['yielded']}; first={state['first']}; second={state['second']}"
+            )
+
+
 def _opening_fit_route(monkeypatch, tmp_path):
     """A normal choices request admits current owned evidence and public windows in memory."""
     import html
@@ -8070,120 +8227,20 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     assert legacy_study["course"]["preview_version"] == legacy["version"]
                     check()
 
-                # Diagnose the actual admission path without changing its limits or reads.
-                import os
-                from typing import Any
-
-                import chess_coach.opening_revision_style as revision_style
-                import chess_coach.opening_study_current as study_current
-                import chess_coach.style_projection_read as projection_read
-
-                events = []
-                timing: dict[str, Any] = {
-                    "phase": "first",
-                    "calls": 0,
-                    "deadline": None,
-                    "overflow": 0,
-                }
-                started = time.monotonic()
-
-                def event(stage, outcome):
-                    now = time.monotonic()
-                    remaining = timing["deadline"]
-                    entry = (
-                        timing["phase"],
-                        stage,
-                        outcome,
-                        round(now - started, 3),
-                        None if remaining is None else round(remaining - now, 3),
-                    )
-                    if len(events) < 100:
-                        events.append(entry)
-                    else:
-                        timing["overflow"] += 1
-
-                def passthrough(stage, function):
-                    def call(*args, **kwargs):
-                        previous = timing["deadline"]
-                        if stage == "read":
-                            timing["deadline"] = kwargs.get("deadline")
-                        event(stage, "start")
-                        try:
-                            result = function(*args, **kwargs)
-                            outcome = "none" if result is None else "present"
-                            if stage == "read" and result is not None:
-                                outcome = "equal" if result == prepared_style else "different"
-                            event(stage, outcome)
-                            return result
-                        except Exception as error:
-                            event(stage, type(error).__name__)
-                            raise
-                        finally:
-                            timing["deadline"] = previous
-
-                    return call
-
-                current = study_current.current
-
-                def tracked_current(*args, **kwargs):
-                    timing["calls"] += 1
-                    timing["phase"] = "first" if timing["calls"] == 1 else "second"
-                    try:
-                        return passthrough("current", current)(*args, **kwargs)
-                    finally:
-                        if timing["calls"] >= 2:
-                            timing["phase"] = "initial_guard"
-
-                with checked_read.context() as diagnostic:
-                    read = passthrough("read", projection_read.read)
-                    diagnostic.setattr(projection_read, "read", read)
-                    diagnostic.setattr(revision_style, "projection_read", read)
-                    for stage in ("capture", "latest", "confirmed"):
-                        diagnostic.setattr(
-                            projection_read,
-                            stage,
-                            passthrough(stage, getattr(projection_read, stage)),
-                        )
-                    diagnostic.setattr(study_current, "current", tracked_current)
-                    stack = contextlib.ExitStack()
-                    admission_entered = False
-                    try:
-                        try:
-                            old_study, _budget, check = stack.enter_context(
-                                admitted_study(
-                                    nomination_path,
-                                    recent_planning,
-                                    recent_root,
-                                    "learner",
-                                    game_id,
-                                    decision_id,
-                                    "b1c3",
-                                    old_recommendation["version"],
-                                    browser=True,
-                                )
-                            )
-                            admission_entered = True
-                        except Exception as error:
-                            error.add_note(
-                                f"projection diagnostic: {events}; "
-                                f"overflow={timing['overflow'] > 0}; dropped={timing['overflow']}"
-                            )
-                            raise
-                        with stack:
-                            assert (
-                                old_study["course"]["preview_version"]
-                                == old_recommendation["version"]
-                            )
-                            assert len(old_study["course"]["chapters"]) == 2
-                            check()
-                    finally:
-                        if os.environ.get("CHESS_COACH_812_DIAGNOSTIC") == "1":
-                            print(
-                                f"projection diagnostic: {events}; "
-                                f"overflow={timing['overflow'] > 0}; dropped={timing['overflow']}; "
-                                f"admission_entered={admission_entered}; "
-                                "deliberate_mutation_begun=False"
-                            )
+                with admitted_study(
+                    nomination_path,
+                    recent_planning,
+                    recent_root,
+                    "learner",
+                    game_id,
+                    decision_id,
+                    "b1c3",
+                    old_recommendation["version"],
+                    browser=True,
+                ) as (old_study, _budget, check):
+                    assert old_study["course"]["preview_version"] == old_recommendation["version"]
+                    assert len(old_study["course"]["chapters"]) == 2
+                    check()
 
                 # Even an absent watched proof attempt becoming present must
                 # invalidate the exact course before a Study action proceeds.
@@ -8211,6 +8268,8 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     ]
                     before_paths = source_fingerprint(selected_course["_paths"])
                     try:
+                        if marker := globals().get("_opening_fit_diagnostic_marker"):
+                            marker("intentional_proof_write")
                         absent.write_text("{}")
                         absent.chmod(0o400)
                         assert source_fingerprint(selected_course["_paths"]) != before_paths
@@ -8240,6 +8299,8 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     before_paths = source_fingerprint(selected_course["_paths"])
                     check()
                     try:
+                        if marker := globals().get("_opening_fit_diagnostic_marker"):
+                            marker("intentional_projection_write")
                         absent_style.write_text("{}")
                         absent_style.chmod(0o400)
                         assert source_fingerprint(selected_course["_paths"]) == before_paths
