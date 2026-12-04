@@ -17,6 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       UV_PYTHON: "3.12.13"
+      PYTHONDONTWRITEBYTECODE: "1"
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -35,18 +36,55 @@ jobs:
         with:
           node-version: "22"
       - name: Install dependencies
-        run: uv sync --dev
+        run: |
+          uv lock --check
+          uv sync --frozen --dev
       - name: Install JavaScript quality tools
         run: npm ci --ignore-scripts
       - name: Limit collected test cases
         run: |
-          output=$(uv run pytest --collect-only -o addopts= -q)
+          root=$(mktemp -d "$GITHUB_WORKSPACE/.xd-XXXXXX")
+          echo "CI_XDIST_ROOT=$root" >> "$GITHUB_ENV"
+          echo "CI_XDIST_IDS=$root/ids.json" >> "$GITHUB_ENV"
+          output=$(CI_XDIST_IDS="$root/ids.json" uv run --frozen --no-sync python -m pytest -p no:cacheprovider -p scripts.ci_partition --collect-only -o addopts= -q)
           count=$(printf '%s\n' "$output" | sed -nE 's/^([0-9]+) tests? collected.*/\1/p')
           echo "Collected cases: $count"
           test -n "$count" && test "$count" -le 200
       - name: Run pytest and report coverage
         timeout-minutes: 15
         run: |
-          uv run python -c 'import sqlite3, sys; assert sys.version_info[:3] == (3, 12, 13), sys.version; print("Python:", sys.version); print("SQLite:", sqlite3.sqlite_version); print("SQLite source:", sqlite3.connect(":memory:").execute("SELECT sqlite_source_id()").fetchone()[0])'
-          uv run pytest -vv --cov --cov-report=term-missing --cov-precision=2
-          uv run coverage json -o - | uv run python -c 'import json, sys; total = json.load(sys.stdin)["totals"]["percent_covered"]; print(f"Unrounded coverage: {total:.6f}%")'
+          uv run --frozen --no-sync python -c 'import sqlite3, sys; assert sys.version_info[:3] == (3, 12, 13), sys.version; print("Python:", sys.version); print("SQLite:", sqlite3.sqlite_version); print("SQLite source:", sqlite3.connect(":memory:").execute("SELECT sqlite_source_id()").fetchone()[0])'
+          CI_XDIST_RUN=1 uv run --frozen --no-sync python -m pytest -p no:cacheprovider -p scripts.ci_partition -n 2 --dist=loadfile --max-worker-restart=0 --basetemp="$CI_XDIST_ROOT/b" --junitxml="$RUNNER_TEMP/pytest-results.xml" -vv --cov --cov-report=term-missing --cov-precision=2
+          uv run --frozen --no-sync python -m scripts.ci_partition_identity "$CI_XDIST_IDS" "$RUNNER_TEMP/pytest-results.xml"
+          sha256sum "$CI_XDIST_IDS" "$RUNNER_TEMP/pytest-results.xml"
+          uv run --frozen --no-sync python - "$CI_XDIST_IDS" "$RUNNER_TEMP/pytest-results.xml" <<'CI_METADATA_CHECK'
+          import copy, json, sys, xml.etree.ElementTree as ET
+          from scripts.ci_partition_identity import validate
+          expected = json.load(open(sys.argv[1], encoding="utf-8"))
+          original = ET.parse(sys.argv[2]).getroot()
+          def rejects(root):
+              try:
+                  validate(expected, ET.tostring(root))
+              except (ValueError, KeyError):
+                  return
+              raise SystemExit("CI metadata negative control was accepted")
+          root = copy.deepcopy(original)
+          parent = next(p for p in root.iter() if p.find("testcase") is not None)
+          parent.remove(parent.find("testcase")); rejects(root)
+          root = copy.deepcopy(original)
+          props = next(root.iter("testcase")).find("properties")
+          prop = next(p for p in props if p.get("name") == "ci_exact_nodeid")
+          props.remove(prop); rejects(root)
+          root = copy.deepcopy(original)
+          props = next(root.iter("testcase")).find("properties")
+          prop = next(p for p in props if p.get("name") == "ci_exact_nodeid")
+          props.append(copy.deepcopy(prop)); rejects(root)
+          root = copy.deepcopy(original)
+          ET.SubElement(next(root.iter("testcase")), "failure"); rejects(root)
+          root = copy.deepcopy(original)
+          props = next(root.iter("testcase")).find("properties")
+          next(p for p in props if p.get("name") == "ci_exact_nodeid").set("value", "unexpected-node")
+          rejects(root)
+          print("CI metadata negative controls: 5 passed")
+          CI_METADATA_CHECK
+          uv run --frozen --no-sync coverage json -o - | uv run --frozen --no-sync python -c 'import json, sys; total = json.load(sys.stdin)["totals"]["percent_covered"]; print(f"Unrounded coverage: {total:.6f}%")'
