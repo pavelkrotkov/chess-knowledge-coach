@@ -8071,6 +8071,7 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     check()
 
                 # Diagnose the actual admission path without changing its limits or reads.
+                import os
                 from typing import Any
 
                 import chess_coach.opening_revision_style as revision_style
@@ -8145,32 +8146,44 @@ def _opening_fit_route(monkeypatch, tmp_path):
                         )
                     diagnostic.setattr(study_current, "current", tracked_current)
                     stack = contextlib.ExitStack()
+                    admission_entered = False
                     try:
-                        old_study, _budget, check = stack.enter_context(
-                            admitted_study(
-                                nomination_path,
-                                recent_planning,
-                                recent_root,
-                                "learner",
-                                game_id,
-                                decision_id,
-                                "b1c3",
-                                old_recommendation["version"],
-                                browser=True,
+                        try:
+                            old_study, _budget, check = stack.enter_context(
+                                admitted_study(
+                                    nomination_path,
+                                    recent_planning,
+                                    recent_root,
+                                    "learner",
+                                    game_id,
+                                    decision_id,
+                                    "b1c3",
+                                    old_recommendation["version"],
+                                    browser=True,
+                                )
                             )
-                        )
-                    except Exception as error:
-                        error.add_note(
-                            f"projection diagnostic: {events}; "
-                            f"overflow={timing['overflow'] > 0}; dropped={timing['overflow']}"
-                        )
-                        raise
-                    with stack:
-                        assert (
-                            old_study["course"]["preview_version"] == old_recommendation["version"]
-                        )
-                        assert len(old_study["course"]["chapters"]) == 2
-                        check()
+                            admission_entered = True
+                        except Exception as error:
+                            error.add_note(
+                                f"projection diagnostic: {events}; "
+                                f"overflow={timing['overflow'] > 0}; dropped={timing['overflow']}"
+                            )
+                            raise
+                        with stack:
+                            assert (
+                                old_study["course"]["preview_version"]
+                                == old_recommendation["version"]
+                            )
+                            assert len(old_study["course"]["chapters"]) == 2
+                            check()
+                    finally:
+                        if os.environ.get("CHESS_COACH_812_DIAGNOSTIC") == "1":
+                            print(
+                                f"projection diagnostic: {events}; "
+                                f"overflow={timing['overflow'] > 0}; dropped={timing['overflow']}; "
+                                f"admission_entered={admission_entered}; "
+                                "deliberate_mutation_begun=False"
+                            )
 
                 # Even an absent watched proof attempt becoming present must
                 # invalidate the exact course before a Study action proceeds.
