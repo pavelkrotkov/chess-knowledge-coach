@@ -13,8 +13,9 @@ def read_mode(args, arguments, started):
         return integrated_report(*arguments, deadline=started + 12), True
     if args.recommendation_course:
         from .opening_recommendation_cli import report as recommendation
+        from .opening_recommendation_preview import SECONDS
 
-        return recommendation(*arguments), False
+        return recommendation(*arguments, deadline=started + SECONDS), True
     if args.preparation:
         return preparation(*arguments), False
     return read(report, arguments, args)

@@ -21,7 +21,17 @@ def current(db, root, learner, game, position, move, version, *, deadline, with_
         value = recommendation(
             db, root, learner, game, position, move, deadline=deadline, with_identity=with_identity
         )
-        return value if value["version"] == version else recommended_roles(value)
+        if value["version"] == version:
+            return value
+        updated = recommended_roles(value)
+        if updated["version"] == version:
+            return updated
+        from .opening_recommendation_handoff import convert
+
+        handoff = convert(updated)
+        if handoff["version"] != version:
+            raise ValueError("opening preview version differs")
+        return handoff
     except FileNotFoundError as error:
         raise ValueError("opening preview version differs") from error
 

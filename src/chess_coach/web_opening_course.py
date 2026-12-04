@@ -1,14 +1,11 @@
 """Render and export a version-bound, read-only opening course preview."""
 
-import sqlite3
-
 from flask import Response, abort, current_app, render_template, request, url_for
 
-from .tactical_course_budget import PreviewUnavailable
-from .tactical_course_deadline import DeadlineConflict, PreviewDeadline
+from .opening_recommendation_web import finish
 from .web_board import board_rows
 from .web_db import database
-from .web_opening_course_select import preview
+from .web_opening_course_select import read
 from .web_tactical_exposure import record
 
 
@@ -32,28 +29,20 @@ def _study(course, game_id, position_id, move):
 
 
 def show(game_id, position_id, move):
-    try:
-        course = preview(
-            database(),
-            current_app.config["PROJECT_ROOT"],
-            current_app.config["SUBJECT"],
-            game_id,
-            position_id,
-            move,
-            request.args.get("recommendation"),
-        )
-    except (PreviewDeadline, PreviewUnavailable, DeadlineConflict, sqlite3.Error, OSError):
-        abort(503, "The course preview could not be checked now. Please try again.")
-    except ValueError:
-        abort(404)
-    except RuntimeError as error:
-        if str(error) != "deep engine is unavailable":
-            raise
-        abort(503, "The course preview could not be checked now. Please try again.")
+    if request.args.get("recommendation") == "1":
+        from .opening_recommendation_web import show as checked
+
+        return checked(game_id, position_id, move, _show)
+    return _show(game_id, position_id, move, database())
+
+
+def _show(game_id, position_id, move, db, identity=None, generation=None, deadline=None):
+    course = read(db, game_id, position_id, move, deadline=deadline)
     if request.args.get("download") == "1":
         if request.args.get("version") != course["version"]:
             abort(409)
         document = "\n\n".join(chapter["pgn"] for chapter in course["chapters"]) + "\n"
+        document = finish(document, db, identity, generation, course, deadline)
         response = Response(
             document,
             mimetype="application/x-chess-pgn",
@@ -83,5 +72,6 @@ def show(game_id, position_id, move):
         board=board_rows(course["decision"]["fen"], course["decision"]["color"]),
     )
 
+    page = finish(page, db, identity, generation, course, deadline)
     record(course["version"], list(enumerate(course["chapters"])), "served")
     return page

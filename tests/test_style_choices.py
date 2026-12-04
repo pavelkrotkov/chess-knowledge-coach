@@ -8020,6 +8020,37 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     "b1c3",
                     with_identity=True,
                 )
+                from chess_coach.opening_recommendation_handoff import convert as selected_handoff
+
+                handoff_course = selected_handoff(selected_course)
+                assert handoff_course["schema"] == "opening-revision-course-v5"
+                assert handoff_course["source_version"] == selected_course["version"]
+                assert handoff_course["version"] != selected_course["version"]
+                assert handoff_course["chapters"][1:] == selected_course["chapters"][1:]
+                handoff_judgments = handoff_course["rationale"]["judgments"]
+                assert handoff_course["rationale"]["selected"] == "b1c3"
+                assert handoff_judgments["fit"]["winner"] == exemplar["played_uci"]
+                assert handoff_judgments["development"]["winner"] == "b1c3"
+                assert handoff_judgments["development"]["provisional"]
+                assert handoff_judgments["reference_role"] == "not_an_alternative_experiment"
+                handoff_rows = {
+                    row["choice"]["uci"]: row for row in handoff_judgments["alternatives"]
+                }
+                assert handoff_rows["b1c3"]["admission"]["status"] == "eligible"
+                assert handoff_rows["b1c3"]["development"]["comparative_value"] == "unknown"
+                assert any(
+                    target["skill"] == "fork" and target.get("material")
+                    for target in handoff_judgments["reference_targets"]
+                )
+                assert (
+                    "Public example after the recorded branch"
+                    in handoff_course["chapters"][0]["pgn"]
+                )
+                assert (
+                    "Public example after the selected alternative"
+                    in handoff_course["chapters"][0]["pgn"]
+                )
+                assert "unseen edges" in handoff_course["chapters"][0]["pgn"]
                 assert old_recommendation["schema"] == "opening-revision-course-v2"
                 assert selected_course["schema"] == "opening-revision-course-v4"
                 assert selected_course["source_version"] == old_recommendation["version"]
@@ -8062,6 +8093,12 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     recommendation_preview(
                         nomination_db, recent_root, "learner", game_id, decision_id, "b2b4"
                     )
+                from chess_coach.opening_recommendation_handoff import preview as handoff_preview
+
+                with pytest.raises(ValueError):
+                    handoff_preview(
+                        nomination_db, recent_root, "learner", game_id, decision_id, "b2b4"
+                    )
                 checked_read.setattr(
                     sys,
                     "argv",
@@ -8078,13 +8115,35 @@ def _opening_fit_route(monkeypatch, tmp_path):
                         "--recommendation-course",
                     ],
                 )
+                import chess_coach.opening_public_proof_window as proof_window
+
+                checked_read.setattr(
+                    proof_window,
+                    "evaluate",
+                    lambda *_a, **_k: pytest.fail("proof dispatch during handoff read"),
+                )
                 output = io.StringIO()
                 with contextlib.redirect_stdout(output):
                     selected_cli.main()
-                assert json.loads(output.getvalue())["version"] == selected_course["version"]
+                cli_handoff = json.loads(output.getvalue())
+                assert cli_handoff["version"] == handoff_course["version"]
+                assert cli_handoff["rationale"] == handoff_course["rationale"]
+                assert not any(key.startswith("_") for key in cli_handoff)
+                import chess_coach.opening_recommendation_cli as handoff_cli
+
+                with checked_read.context() as oversized_cli:
+                    oversized_cli.setattr(handoff_cli, "MAX_BYTES", 1)
+                    with pytest.raises(SystemExit, match="Opening profile unavailable"):
+                        selected_cli.main()
                 checked_read.setattr(selected_web, "record", lambda *_args, **_kwargs: None)
                 selected_path = f"/repertoire/games/{game_id}/openings/{decision_id}/experiment/b1c3/course?recommendation=1"
                 selected_client = nomination_app.test_client()
+                assert (
+                    nomination_app.test_client()
+                    .get(selected_path, base_url="https://coach.invalid")
+                    .status_code
+                    == 403
+                )
                 selected_page = selected_client.get(
                     selected_path, base_url="https://coach.invalid", headers=headers
                 )
@@ -8097,6 +8156,45 @@ def _opening_fit_route(monkeypatch, tmp_path):
                 assert b"1. Why study this position" in selected_page.data
                 assert b"2. Your worked comparison" in selected_page.data
                 assert b"3. Public continuation" in selected_page.data
+                handoff_download = selected_client.get(
+                    selected_path + "&download=1&version=" + handoff_course["version"],
+                    base_url="https://coach.invalid",
+                    headers=headers,
+                )
+                assert handoff_download.status_code == 200
+                assert handoff_download.get_data(as_text=True) == (
+                    "\n\n".join(chapter["pgn"] for chapter in handoff_course["chapters"]) + "\n"
+                )
+                assert (
+                    build_study(
+                        handoff_course, handoff_course["version"], game_id, decision_id, "b1c3"
+                    )["course"]["preview_version"]
+                    == handoff_course["version"]
+                )
+                with admitted_study(
+                    nomination_path,
+                    recent_planning,
+                    recent_root,
+                    "learner",
+                    game_id,
+                    decision_id,
+                    "b1c3",
+                    handoff_course["version"],
+                    browser=True,
+                ) as (handoff_study, _budget, check):
+                    assert handoff_study["course"]["preview_version"] == handoff_course["version"]
+                    check()
+                import chess_coach.opening_recommendation_web as handoff_web
+
+                with checked_read.context() as oversized:
+                    oversized.setattr(handoff_web, "MAX_BYTES", 1)
+                    assert (
+                        selected_client.get(
+                            selected_path, base_url="https://coach.invalid", headers=headers
+                        ).status_code
+                        == 413
+                    )
+
                 download = selected_client.get(
                     selected_path + "&download=1&version=" + selected_course["version"],
                     base_url="https://coach.invalid",
@@ -8106,6 +8204,67 @@ def _opening_fit_route(monkeypatch, tmp_path):
                 assert download.get_data(as_text=True) == (
                     "\n\n".join(chapter["pgn"] for chapter in selected_course["chapters"]) + "\n"
                 )
+                for old_course in (legacy, direct_course, old_recommendation):
+                    old_download = selected_client.get(
+                        selected_path + "&download=1&version=" + old_course["version"],
+                        base_url="https://coach.invalid",
+                        headers=headers,
+                    )
+                    assert old_download.status_code == 200
+                    assert old_download.get_data(as_text=True) == (
+                        "\n\n".join(chapter["pgn"] for chapter in old_course["chapters"]) + "\n"
+                    )
+                assert (
+                    selected_client.get(
+                        selected_path + "&download=1&version=" + "0" * 64,
+                        base_url="https://coach.invalid",
+                        headers=headers,
+                    ).status_code
+                    == 409
+                )
+                original_confirm = handoff_web.confirm
+                late_records = []
+
+                def late_confirm(db, identity, generation, course, deadline):
+                    course["_revision_check"].args[3].expires = 0
+                    return original_confirm(db, identity, generation, course, deadline)
+
+                with checked_read.context() as late:
+                    late.setattr(handoff_web, "confirm", late_confirm)
+                    late.setattr(selected_web, "record", lambda *args: late_records.append(args))
+                    for version in (
+                        None,
+                        old_recommendation["version"],
+                        selected_course["version"],
+                    ):
+                        path = (
+                            selected_path
+                            if version is None
+                            else (selected_path + "&download=1&version=" + version)
+                        )
+                        assert (
+                            selected_client.get(
+                                path, base_url="https://coach.invalid", headers=headers
+                            ).status_code
+                            == 503
+                        )
+                    assert late_records == []
+                import chess_coach.opening_recommendation_handoff as handoff_owner
+
+                with checked_read.context() as final_deadline:
+                    final_deadline.setattr(
+                        handoff_owner, "time", SimpleNamespace(monotonic=lambda: float("inf"))
+                    )
+                    final_deadline.setattr(
+                        selected_web, "record", lambda *args: late_records.append(args)
+                    )
+                    assert (
+                        selected_client.get(
+                            selected_path, base_url="https://coach.invalid", headers=headers
+                        ).status_code
+                        == 503
+                    )
+                    assert late_records == []
                 assert (
                     legacy_preview(
                         nomination_db, recent_root, "learner", game_id, decision_id, "b1c3"
@@ -8157,6 +8316,25 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     game_id,
                     decision_id,
                     "b1c3",
+                    handoff_course["version"],
+                    browser=True,
+                ) as (_course, _budget, check):
+                    try:
+                        absent.write_text("{}")
+                        absent.chmod(0o400)
+                        with pytest.raises(ValueError, match="source changed"):
+                            check()
+                    finally:
+                        absent.unlink()
+
+                with admitted_study(
+                    nomination_path,
+                    recent_planning,
+                    recent_root,
+                    "learner",
+                    game_id,
+                    decision_id,
+                    "b1c3",
                     selected_course["version"],
                     browser=True,
                 ) as (study_course, _budget, check):
@@ -8194,6 +8372,24 @@ def _opening_fit_route(monkeypatch, tmp_path):
                         recent_planning, projection_binding, 2, prefix=STYLE_PREFIX
                     )
                     assert not absent_style.exists()
+                    with admitted_study(
+                        nomination_path,
+                        recent_planning,
+                        recent_root,
+                        "learner",
+                        game_id,
+                        decision_id,
+                        "b1c3",
+                        handoff_course["version"],
+                        browser=True,
+                    ) as (_course, _budget, handoff_check):
+                        try:
+                            absent_style.write_text("{}")
+                            absent_style.chmod(0o400)
+                            with pytest.raises(ValueError, match="projection changed"):
+                                handoff_check()
+                        finally:
+                            absent_style.unlink()
                     before_paths = source_fingerprint(selected_course["_paths"])
                     check()
                     try:
