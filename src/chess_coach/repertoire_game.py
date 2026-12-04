@@ -37,7 +37,7 @@ def _stale(db, game_id, opening, *, graph=None):
     return value != opening["input_hash"]
 
 
-def game_report(db, game, color, learner):
+def game_report(db, game, color, learner, *, graph_for=None):
     opening = _opening(db, game["id"])
     other = "black" if color == "white" else "white"
     return {
@@ -50,7 +50,16 @@ def game_report(db, game, color, learner):
         "learner_rating": game[f"{color}_elo"],
         "opponent_rating": game[f"{other}_elo"],
         "opening": dict(opening) if opening else None,
-        "classification_stale": _stale(db, game["id"], opening) if opening else False,
+        "classification_stale": (
+            _stale(
+                db,
+                game["id"],
+                opening,
+                graph=graph_for(opening["dataset_id"]) if graph_for else None,
+            )
+            if opening
+            else False
+        ),
         **position_data(db, game["id"], opening),
         "structures": structures(db, game["id"], color),
         "evidence": reviewed_failures(db, game["id"], learner, color),
