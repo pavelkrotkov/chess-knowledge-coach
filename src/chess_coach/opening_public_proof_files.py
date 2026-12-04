@@ -3,6 +3,8 @@
 import os
 
 from .fact_fingerprint import canonical, digest
+from .opening_public_slot_observer import observe_slots as observe_slots
+from .opening_public_slot_observer import observer as current_observer
 from .opening_queue_files import read
 from .opening_queue_write import staged, sync
 
@@ -26,6 +28,18 @@ def _checked(value, key):
 
 # An existing prepared result is immutable and hash-checked before it is used.
 def latest(directory, key, *, prefix="opening-public-proof"):
+    observer = current_observer()
+    if observer is None:
+        return _latest(directory, key, prefix=prefix)
+    paths = tuple(_path(directory, key, attempt, prefix=prefix) for attempt in range(ATTEMPTS))
+    confirm = observer(paths)
+    try:
+        return _latest(directory, key, prefix=prefix)
+    finally:
+        confirm()
+
+
+def _latest(directory, key, *, prefix="opening-public-proof"):
     for attempt in reversed(range(ATTEMPTS)):
         value = read(_path(directory, key, attempt, prefix=prefix))
         if value is not None:

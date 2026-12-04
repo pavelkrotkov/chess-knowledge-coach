@@ -8,19 +8,22 @@ from .opening_preparation_history import (
     MAX_GAMES,
     MAX_POSITIONS,
     TIME_VERSION,
-    observed,
+    sampled,
 )
 from .style_schedule_budget import BudgetExceeded, history_budget
 from .tactical_course_budget import PreviewUnavailable
 
 
-def history(db, learner, color, budget):
+def history(db, learner, color, budget, *, selected=None):
     try:
         with budget.scope(snapshot=True), history_budget(deadline=budget.expires):
-            positions, edges, checked, skipped, flags = observed(db, learner, color)
+            positions, edges, checked, skipped, flags, binding = sampled(
+                db, learner, color, selected=selected
+            )
         return {
             "positions": positions,
             "edges": edges,
+            "sample_binding": binding,
             "checked_games": checked,
             "skipped_games": skipped,
             "uncertainty": flags,
@@ -47,6 +50,7 @@ def description(value):
     }
     if value is not None:
         result.update(
+            sample_binding=value["sample_binding"],
             checked_games=value["checked_games"],
             skipped_games=value["skipped_games"],
             uncertainty=value["uncertainty"],

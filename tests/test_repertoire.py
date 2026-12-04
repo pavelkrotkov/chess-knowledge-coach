@@ -4326,7 +4326,9 @@ def _conditional_fit_workflow(
     import io
     import json
     import sys
+    import time
     from contextlib import nullcontext, redirect_stdout
+    from copy import deepcopy
     from types import SimpleNamespace
 
     import chess
@@ -4388,7 +4390,11 @@ def _conditional_fit_workflow(
         + game("Public second demand", "Other second demand", other_demand)
         + "\n"
         + "\n".join(
-            game(f"Fixture {branch}-{i}", f"Other {branch}-{i}", moves)
+            game(
+                f"Fixture {branch}-{i}",
+                f"Other {branch}-{i}",
+                "1. Nf3 Nf6 2. d4 d5 3. g3" if branch == 1 and i == 4 else moves,
+            )
             for branch, moves in enumerate((low, high))
             for i in range(5)
         )
@@ -4554,13 +4560,43 @@ def _conditional_fit_workflow(
                 assert observed["outcome"] == "failure"
                 evidence_ids.append(observed["evidence_ids"][0])
 
+        # The stored Standard label cannot make a different PGN ruleset standard.
+        from chess_coach.opening_context_game import game as checked_early_game
+        from chess_coach.opening_queue_budget import BrowserBudget
+
+        original_pgn = db.connection.execute(
+            "SELECT pgn FROM games WHERE id=?", (game_id,)
+        ).fetchone()[0]
+        try:
+            db.connection.execute(
+                "UPDATE games SET pgn=? WHERE id=?",
+                ('[Variant "Atomic"]\n\n1. e4 e5 *', game_id),
+            )
+            db.connection.commit()
+            with pytest.raises(ValueError):
+                checked_early_game(
+                    db,
+                    subject,
+                    {"id": game_id, "projected_start": None},
+                    "white",
+                    BrowserBudget(db),
+                )
+        finally:
+            db.connection.execute("UPDATE games SET pgn=? WHERE id=?", (original_pgn, game_id))
+            db.connection.commit()
+        assert (
+            db.connection.execute("SELECT pgn FROM games WHERE id=?", (game_id,)).fetchone()[0]
+            == original_pgn
+        )
+
         initial = inventory(db, root, subject)
-        target_path = ["e2e4", "d7d5"] if reused_public else []
-        target_move = "g1f3" if reused_public else "e2e3"
+        # Both subjects use the genuine initial-parent fork-miss cohort.
+        target_path = []
+        target_move = "e2e3"
         parent = next(
             p for p in initial["contexts"]["white"]["parents"] if p["path"] == target_path
         )
-        expected = {"g1f3", "b2b3"} if reused_public else {"e2e3", "g1f3"}
+        expected = {"e2e3", "g1f3"}
         assert {item["uci"] for item in parent["items"]} == expected
         assert parent["fit"]["reason"] == "fewer_than_two_admitted"
         patch.setattr(opening_search, "retained_search", all_roots)
@@ -4574,12 +4610,88 @@ def _conditional_fit_workflow(
                 ),
             ),
         )
-        scores["b2b3" if reused_public else "e2e3"] = 100
+        scores["e2e3"] = 100
         for item in parent["items"]:
             assert (
                 prepare(db, root, subject, token(item["selection"]), str(fake_engine))["status"]
                 == "admitted"
             )
+        from chess_coach.style_projection_prepare import prepare as prepare_style_projection
+
+        prepared_style = prepare_style_projection(root, subject, database=path)
+        assert prepared_style["profile"]["early_center"]["observations"]
+        if not reused_public:
+            from chess_coach.opening_queue_budget import BrowserBudget
+            from chess_coach.style_projection_budget import Unavailable
+            from chess_coach.style_projection_code_tree import candidates_for, filtered
+            from chess_coach.style_projection_cpu import value as cpu_value
+            from chess_coach.style_projection_files import _identity as source_identity
+            from chess_coach.style_projection_read import read as read_style_projection
+            from chess_coach.style_projection_tree_capture import collect as capture_tree
+            from chess_coach.style_projection_watch import Watch
+
+            source_budget = BrowserBudget(db)
+            captured = []
+            current = read_style_projection(
+                root,
+                subject,
+                database=path,
+                deadline=source_budget.expires,
+                observe=captured.append,
+            )
+            assert current == prepared_style and len(captured) == 1
+            captured[0].check(source_budget.check)
+            slot = tmp_path / ("capture-slot-" + learner_key(subject))
+            finish = captured[0].observe((slot,))
+            slot.write_text("null")
+            with pytest.raises(ValueError):
+                finish()
+            assert captured[0].poisoned
+            with pytest.raises(ValueError):
+                captured[0].check(source_budget.check)
+
+            tree = tmp_path / ("capture-tree-" + learner_key(subject))
+            empty = tree / "empty"
+            empty.mkdir(parents=True)
+            observed = tree / "source.py"
+            observed.write_text("value = 1\n")
+            captured_paths, directories = capture_tree((tree,), source_budget.check)
+            ordinary_paths = filtered(candidates_for((tree,)), source_budget.check, 4000)
+            assert captured_paths == sorted(
+                ordinary_paths, key=lambda pair: (str(pair[0]), str(pair[1]))
+            )
+            watch = Watch()
+            watch.tree(
+                [(tree, tree.resolve())],
+                directories,
+                [(observed, source_identity(observed.lstat()))],
+            )
+            watch.cpu = cpu_value(source_budget.check)
+            watch.check(source_budget.check)
+            with patch.context() as changed_cpu:
+                changed_cpu.setattr(
+                    "chess_coach.style_projection_cpu.value", lambda _check: ("changed",)
+                )
+                with pytest.raises(Unavailable, match="CPU changed"):
+                    watch.check(source_budget.check)
+            from chess_coach.style_projection_engine import check_engines, engine_state
+
+            engine_probe = tmp_path / ("capture-engine-" + learner_key(subject))
+            engine_probe.write_text("temporary executable")
+            engine_probe.chmod(0o700)
+            original_engine = engine_state(str(engine_probe))
+            engine_probe.chmod(0o600)
+            with pytest.raises(Unavailable, match="engine changed"):
+                check_engines([(str(engine_probe), original_engine)], source_budget.check)
+            (empty / "added.py").write_text("value = 2\n")
+            with pytest.raises(Unavailable):
+                watch.check(source_budget.check)
+            import chess_coach.style_projection_tree_capture as tree_capture
+
+            with patch.context() as limits:
+                limits.setattr(tree_capture, "MAX_DIRS", 1)
+                with pytest.raises(Unavailable, match="directory limit"):
+                    capture_tree((tree,), source_budget.check)
         supported = inventory(db, root, subject)
         parent = next(
             p for p in supported["contexts"]["white"]["parents"] if p["path"] == target_path
@@ -4587,7 +4699,10 @@ def _conditional_fit_workflow(
         if not reused_public:
             assert parent["fit"]["status"] == "supported" and parent["fit"]["winner"] == "g1f3"
             assert parent["fit"]["owned"]["games"] == 3
-            assert parent["fit"]["public"]["g1f3"]["matched_control"] == 6
+            public_high = parent["fit"]["public"]["g1f3"]
+            assert public_high["matched_control"] == 5
+            assert public_high["short"] == 1 and public_high["sampled"] == 6
+            assert public_high["unknown_control"] == 0
         assert set(parent["fit"]["choices"].values()) == {"admitted"}
         assert parent["items"][0]["distance"]["status"] == "checked"
         from chess_coach.opening_context_fork_prepare import prepare as prepare_fork
@@ -4595,9 +4710,27 @@ def _conditional_fit_workflow(
         low_item = next(item for item in parent["items"] if item["uci"] == target_move)
         public_fork = prepare_fork(db, root, subject, token(low_item["selection"]))
         assert public_fork["coverage"]["result"]["example"]["kind"] == "material"
+        from chess_coach.opening_context_fork_binding import key, legacy_key, selected
+        from chess_coach.opening_public_proof_files import _path, publish
+
+        selection = low_item["selection"]
+        other_selection = {**selection, "sample_identity": "other-owned-sample"}
+        assert legacy_key(selection) == legacy_key(other_selection)
+        assert key(selection) != key(other_selection)
+        slots = tmp_path / ("selection-address-" + learner_key(subject))
+        slots.mkdir(mode=0o700)
+        publish(slots, legacy_key(selection), public_fork, lambda: None)
+        assert selected(slots, key(selection), legacy_key(selection)) == public_fork
+        invalid = _path(slots, key(other_selection), 0)
+        invalid.write_text("null")
+        invalid.chmod(0o400)
+        with pytest.raises(ValueError, match="public preparation unavailable"):
+            selected(slots, key(other_selection), legacy_key(other_selection))
+
         if setup_only:
             for evidence_id in evidence_ids:
                 review_evidence(db, evidence_id, decision="accept", actor="anonymous reviewer")
+            prepare_style_projection(root, subject, database=path)
             prepared = inventory(db, root, subject)
             parent = next(
                 p for p in prepared["contexts"]["white"]["parents"] if p["path"] == target_path
@@ -4628,42 +4761,152 @@ def _conditional_fit_workflow(
         unreviewed_parent = next(
             p for p in unreviewed["contexts"]["white"]["parents"] if not p["path"]
         )
-        assert unreviewed_parent["development"]["reason"] == "fewer_than_two_reviewed_miss_games"
+        unreviewed_development = unreviewed_parent["development"]
+        assert unreviewed_development["status"] == "provisional"
+        assert unreviewed_development["reason"] == "individual_target_only"
+        assert unreviewed_development["comparative_value"] == "unknown"
         for evidence_id in evidence_ids:
             review_evidence(db, evidence_id, decision="accept", actor="anonymous reviewer")
-        import chess_coach.opening_context_development_owned as development_owned
+        prepare_style_projection(root, "learner", database=path)
+        from chess_coach.opening_branch_targets_owned import Account
 
-        original_collect = development_owned.collect
+        original_pair = Account.pair
         calls = []
 
-        def counted(*args):
-            calls.append(args[3])
-            return original_collect(*args)
+        def counted(account, pair):
+            fresh = pair not in account.rows
+            result = original_pair(account, pair)
+            if fresh and result is not None:
+                calls.append((account, pair, account.examined))
+            return result
 
         with patch.context() as probe:
-            probe.setattr(development_owned, "collect", counted)
-            supported = inventory(db, root, "learner")
+            probe.setattr(Account, "pair", counted)
+            request_budget = BrowserBudget(db)
+            original_expiry = request_budget.expires
+            request_state = {}
+            supported = inventory(
+                db, root, "learner", budget=request_budget, request_state=request_state
+            )
+            first_expiry = request_budget.expires
+            assert first_expiry < original_expiry and first_expiry <= time.monotonic() + 25
+            repeated = inventory(db, root, "learner", budget=request_budget, annotation=False)
+            assert repeated["status"] == "prepared" and request_budget.expires <= first_expiry
+            assert supported["source_history_work"]["limit"] == 2000
+            assert supported["source_history_work"]["used"] <= 2000
             first, second = supported["contexts"]["white"]["parents"]
             assert {tuple(first["path"]), tuple(second["path"])} == {(), ("e2e4", "d7d5")}
-            assert (
-                first["development"]["status"] == second["development"]["status"] == "provisional"
+            initial_parent = next(p for p in (first, second) if not p["path"])
+            later_parent = next(p for p in (first, second) if p["path"])
+            assert initial_parent["development"]["status"] == "provisional"
+            assert initial_parent["development"]["reason"] == "individual_target_only"
+            assert later_parent["development"]["status"] == "withheld"
+            assert calls and len({id(account) for account, _, _ in calls}) == 1
+            assert len({pair for _, pair, _ in calls}) == len(calls)
+            assert all(examined <= 300 for _, _, examined in calls)
+            from chess_coach.opening_context_request_confirm import confirm as confirm_context
+            from chess_coach.opening_integrated_database import _identity as database_identity
+
+            artifact = _path(planning, key(selection), 0)
+            assert artifact.is_file()
+            original_artifact, original_mode = (
+                artifact.read_bytes(),
+                artifact.stat().st_mode & 0o777,
             )
-            assert calls == ["white"]
+            generation = db.connection.execute("PRAGMA data_version").fetchone()[0]
+            try:
+                artifact.chmod(0o600)
+                artifact.write_bytes(b"{}")
+                with pytest.raises(ValueError, match="opening comparison source changed"):
+                    confirm_context(
+                        db,
+                        root,
+                        subject,
+                        request_state,
+                        list(database_identity(db.path)[:3]),
+                        generation,
+                    )
+            finally:
+                artifact.write_bytes(original_artifact)
+                artifact.chmod(original_mode)
+            from chess_coach.opening_branch_scope_types import Scope
+            from chess_coach.opening_branch_targets_owned import collect as collect_targets
+
+            key = ("white", initial_parent["parent"], tuple(initial_parent["path"]))
+            occurrences = tuple(request_state["occurrences"][key])
+            scope = Scope(
+                "early_parent_context", "white", initial_parent["parent"], "", occurrences, key[2]
+            )
+            with patch.context() as exhausted:
+                exhausted.setattr(Account, "pair", lambda *_args: None)
+                limited, _ = collect_targets(
+                    db,
+                    "learner",
+                    scope,
+                    initial_parent["development"]["owned"]["nominal_control"],
+                    BrowserBudget(db),
+                    account=request_state["account"],
+                )
+            assert limited["incomplete"] and limited["unvisited"][0] == ("fork", "execute")
+
+            import chess_coach.opening_branch_target_account as target_account
+            from chess_coach.recurrence_game_cache import source as cached_game
+            from chess_coach.style_schedule_budget import CURRENT, BudgetExceeded, consume
+
+            cohort_ids = {
+                item.game_id for group in request_state["occurrences"].values() for item in group
+            }
+            with patch.context() as sentinel:
+                sentinel.setattr(target_account, "MAX_EXAMINED", 2)
+                account = Account(db, "learner", cohort_ids, BrowserBudget(db))
+                first_packet = original_pair(account, ("fork", "execute"))
+                assert first_packet is not None and len(first_packet[0]) == 1 and first_packet[1]
+                assert (
+                    account.examined == 2
+                    and original_pair(account, ("fork", "execute")) is first_packet
+                )
+                assert original_pair(account, ("fork", "prevent")) is None and account.incomplete
+            assert len(Account(db, "learner", range(1, 101), BrowserBudget(db)).games) == 100
+            with pytest.raises(ValueError, match="cohort unavailable"):
+                Account(db, "learner", range(1, 102), BrowserBudget(db))
+            from collections import Counter
+
+            excluded = Counter()
+            cache = {number: None for number in range(1, 21)}
+            with patch.context() as no_replay:
+                no_replay.setattr(
+                    "chess_coach.recurrence_game_cache.load_game",
+                    lambda *_a, **_k: pytest.fail("replay beyond request limit"),
+                )
+                assert cached_game(db, "learner", {"game_id": 21}, {}, cache, excluded) is None
+            assert excluded["game replay limit"] == 1 and len(cache) == 20
+            token_budget = CURRENT.set({"used": 2000, "limit": 2000})
+            try:
+                with pytest.raises(BudgetExceeded):
+                    consume()
+            finally:
+                CURRENT.reset(token_budget)
             review_evidence(db, evidence_ids[0], decision="revoke", actor="anonymous reviewer")
-            refreshed = inventory(db, root, "learner")
-            assert calls == ["white", "white"]
-            assert all(
-                p["development"]["reason"] == "fewer_than_two_reviewed_miss_games"
-                for p in refreshed["contexts"]["white"]["parents"]
+            stale_projection = inventory(db, root, "learner")
+            stale_parent = next(
+                p for p in stale_projection["contexts"]["white"]["parents"] if not p["path"]
             )
+            assert stale_parent["fit"]["reason"] == "owned_projection_unavailable"
+            prepare_style_projection(root, "learner", database=path)
+            refreshed = inventory(db, root, "learner")
+            refreshed_parent = next(
+                p for p in refreshed["contexts"]["white"]["parents"] if not p["path"]
+            )
+            assert refreshed_parent["development"]["reason"] == "candidate_target_unavailable"
             review_evidence(db, evidence_ids[0], decision="accept", actor="anonymous reviewer")
+            prepare_style_projection(root, "learner", database=path)
         parent = next(p for p in supported["contexts"]["white"]["parents"] if not p["path"])
         development = parent["development"]
         assert development["status"] == "provisional" and development["choice"] == "e2e3"
         assert parent["fit"]["winner"] == "g1f3"
         assert development["owned"]["games"] == 2
         assert all(item["review"] == "accepted" for item in development["owned"]["observations"])
-        assert {"move": "g1f3", "reason": "certificate_unmeasured"} in development["unknown"]
+        assert {"move": "g1f3", "reason": "target_evidence_unavailable"} in development["unknown"]
 
         # Keep the selected public experiment distinct from the owned fork
         # task; opening selection and plan reads do not record learning.
@@ -5510,6 +5753,159 @@ def _conditional_fit_workflow(
         assert tied_parent["development"]["status"] == "tie"
         assert set(tied_parent["development"]["tied"]) == {"e2e3", "g1f3"}
         assert tied_parent["fit"]["winner"] == "g1f3"
+        before_preference = (
+            db.connection.total_changes,
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+        )
+        with patch.context() as read_guard:
+            read_guard.setattr(
+                "chess_coach.opening_public_proof.evaluate",
+                lambda *_a, **_k: pytest.fail("public proof on context read"),
+            )
+            read_guard.setattr(
+                "chess_coach.opening_public_proof_window.evaluate",
+                lambda *_a, **_k: pytest.fail("public proof on context read"),
+            )
+            read_guard.setattr(
+                "chess_coach.opening_context_fork_prepare.evaluate",
+                lambda *_a, **_k: pytest.fail("fork proof on context read"),
+            )
+            read_guard.setattr(
+                "chess_coach.style_report.style_report",
+                lambda *_a, **_k: pytest.fail("style computation on context read"),
+            )
+            preferred = inventory(db, root, "learner", preference="less_new_material")
+        assert (
+            db.connection.total_changes,
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+        ) == before_preference
+        preferred_parent = next(
+            p for p in preferred["contexts"]["white"]["parents"] if not p["path"]
+        )
+        assert (
+            preferred_parent["development"]["reason"]
+            == "elected_less_new_material_after_target_tie"
+        )
+        assert preferred_parent["development"]["choice"] == "e2e3"
+        totals = {
+            item["uci"]: item["distance"]["counts"]["new_edges"]
+            + item["distance"]["counts"]["revised_edges"]
+            for item in preferred_parent["items"]
+        }
+        assert totals["e2e3"] < totals["g1f3"]
+        assert preferred["decision_binding"] != tied["decision_binding"]
+
+        # Only the selector metadata is varied here; the source witnesses remain the real fixture.
+        from chess_coach.opening_context_development_decision import decide
+
+        priority_case = deepcopy(preferred_parent["development"])
+        priority_case["eligible"] = []
+        for move, priority in (("e2e3", 0), ("g1f3", 1)):
+            candidate = priority_case["candidates"][move]
+            for index in candidate["selected_indices"]:
+                candidate["targets"][index]["priority"] = priority
+        priority_result = decide(priority_case, preferred_parent, None)
+        assert priority_result["reason"] == "higher_qualified_target_priority"
+        assert priority_result["choice"] == "e2e3"
+        assert set(priority_result["eligible"]) == {"e2e3", "g1f3"}
+
+        with patch.context() as actual_read:
+            for target in (
+                "chess_coach.opening_public_proof.evaluate",
+                "chess_coach.opening_public_proof_window.evaluate",
+                "chess_coach.opening_context_fork_prepare.evaluate",
+                "chess_coach.style_report.style_report",
+            ):
+                actual_read.setattr(
+                    target, lambda *_a, **_k: pytest.fail("proof or style work on read")
+                )
+            with redirect_stdout(io.StringIO()) as out:
+                patch.setattr(
+                    sys,
+                    "argv",
+                    [
+                        "chess-coach",
+                        "--db",
+                        str(path),
+                        "repertoire",
+                        "--learner",
+                        "learner",
+                        "--unfamiliar-contexts",
+                        "--prefer-less-new-material",
+                        "--project-root",
+                        str(root),
+                    ],
+                )
+                cli.main()
+            preferred_cli = json.loads(out.getvalue())
+            cli_parent = next(
+                p for p in preferred_cli["contexts"]["white"]["parents"] if not p["path"]
+            )
+            assert cli_parent["fit"]["winner"] == "g1f3"
+            assert cli_parent["development"]["choice"] == "e2e3"
+            assert (
+                cli_parent["development"]["reason"] == "elected_less_new_material_after_target_tie"
+            )
+            assert set(cli_parent["development"]["tied"]) == {"e2e3", "g1f3"}
+            preferred_page = ranked_client.get(
+                "/repertoire/unfamiliar",
+                query_string={"contexts": "1", "prefer_less_new_material": "1"},
+                base_url="https://coach.invalid",
+                headers=ranked_headers,
+            )
+            assert preferred_page.status_code == 200
+            assert b"Conditional early-center opportunity fit favors g1f3" in preferred_page.data
+            assert b"The checked opportunities tie on target priority" in preferred_page.data
+            assert b"material favors e2e3" in preferred_page.data
+            default_page = ranked_client.get(
+                "/repertoire/unfamiliar",
+                query_string={"contexts": "1"},
+                base_url="https://coach.invalid",
+                headers=ranked_headers,
+            )
+            assert (
+                default_page.status_code == 200 and b"Open this ranked course" in default_page.data
+            )
+        assert (
+            db.connection.total_changes,
+            hashlib.sha256(path.read_bytes()).hexdigest(),
+        ) == before_preference
+
+        # Render incompatible metadata only to check that the old fork-course actions stay withheld.
+        from flask import render_template
+
+        from chess_coach.opening_context_display import decorate
+
+        for reason, kind, games in (
+            ("higher_qualified_target_priority", "fork", 2),
+            ("individual_target_only", "referenced_public_example", 2),
+            ("individual_target_only", "fork", 1),
+        ):
+            display = deepcopy(preferred)
+            display["preference"] = None
+            white = display["contexts"]["white"]
+            visible = next(p for p in white["parents"] if not p["path"])
+            white["parents"] = [visible]
+            display["contexts"] = {"white": white}
+            value = visible["development"]
+            value["reason"], value["choice"] = reason, "e2e3"
+            value["witnesses"]["e2e3"]["kind"] = kind
+            value["owned"]["games"] = games
+            decorate(display)
+            with app.test_request_context("/repertoire/unfamiliar?contexts=1"):
+                rendered = render_template("opening_contexts.html", report=display)
+            assert "Ranked course and fork-practice actions are unavailable" in rendered
+            assert "Open this ranked course" not in rendered
+            assert "Consider related fork practice" not in rendered
+
+        from chess_coach.opening_context_cli import report as context_report
+
+        assert (
+            context_report(root, "learner", path, choice=choice, preference="less_new_material")[
+                "status"
+            ]
+            == "unavailable"
+        )
         with patch.context() as no_proof:
             no_proof.setattr(
                 public_fork_candidate, "fork_proof", lambda *_a, **_k: pytest.fail("proof on GET")
@@ -5525,8 +5921,8 @@ def _conditional_fit_workflow(
         review_evidence(db, evidence_ids[0], decision="revoke", actor="anonymous reviewer")
         revoked = inventory(db, root, "learner")
         revoked_parent = next(p for p in revoked["contexts"]["white"]["parents"] if not p["path"])
-        assert revoked_parent["development"]["reason"] == "fewer_than_two_reviewed_miss_games"
-        assert revoked_parent["development"]["owned"]["excluded"]["review_revoked"] == 1
+        assert revoked_parent["development"]["reason"] == "candidate_target_unavailable"
+        assert revoked_parent["development"]["owned"]["excluded"]["review rejected or revoked"] == 1
         stale_course = ranked_client.get(
             "/repertoire/unfamiliar",
             query_string={"ranked": "1", "choice": choice},

@@ -1,36 +1,37 @@
-"""Collect independently reviewed same-side fork-execution misses."""
+"""Collect later owned targets from the shared early-parent work account."""
 
-from collections import Counter
-
-from .opening_context_development_owned_item import observation
-from .opening_context_development_owned_summary import summary
-from .opening_fork_nomination_owned import MAX_EVIDENCE_ID
-from .recurrence_sources import evidence
+from .opening_branch_targets_owned import collect as collect_targets
+from .opening_profile_owned_control import control
+from .style_time_candidates import verified
+from .style_time_query import load_game
 
 
-def collect(db, learner, games, color, budget):
-    selected = {game["id"] for game, side in games if side == color}
+def collect(db, learner, scope, budget, account):
+    if account is None:
+        raise ValueError("early evidence cohort unavailable")
     with budget.scope(snapshot=False):
-        rows, truncated = evidence(
-            db, learner, "fork", "execute", MAX_EVIDENCE_ID, failure_only=True
-        )
-    if truncated:
-        return {"status": "withheld", "reason": "evidence_scan_truncated"}
-    found, cache, parts, excluded = [], {}, {}, Counter()
-    for row in rows:
-        if row["game_id"] not in selected:
-            continue
-        with budget.scope(snapshot=False):
-            item = observation(db, learner, row, selected, color, cache, parts, excluded)
-        if item is not None:
-            found.append(item)
-        if excluded["game replay limit"]:
-            return {"status": "withheld", "reason": "game_replay_limit"}
-    return summary(found, excluded)
-
-
-def collect_once(cache, db, learner, games, color, budget):
-    budget.check()
-    if "result" not in cache:
-        cache["result"] = collect(db, learner, games, color, budget)
-    return cache["result"]
+        game = load_game(db.connection, scope.occurrences[0].game_id)
+        if verified(game, learner) != scope.color:
+            raise ValueError("early evidence owner changed")
+        nominal = control(game)
+    owned, legacy = collect_targets(db, learner, scope, nominal, budget, account=account)
+    observations = [
+        {
+            "evidence_id": item["id"],
+            "game_id": item["game_id"],
+            "position_id": item["position_id"],
+            "game_key": item["game_key"],
+            "observation_at": item["decision"]["observation_at"],
+            "review": item["review"],
+            "currentness": item["currentness"],
+            "nominal_control": item["nominal_control"],
+        }
+        for item in (legacy or [])
+        if item["outcome"] == "failure" and item["review"] == "accepted"
+    ]
+    owned.update(
+        observations=observations,
+        games=len({item["game_key"] for item in observations}),
+        nominal_control=nominal,
+    )
+    return owned, nominal

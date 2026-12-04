@@ -1,21 +1,12 @@
 """Admit one checked evidence row to the shared target accumulator."""
 
-from .opening_branch_target_evidence import item as checked_item
+from .opening_branch_target_cache import cached
 from .opening_branch_target_fact import describe
 
 
 def accept(self, pair, row):
     self.budget.check()
-    item, fact, reason = checked_item(
-        self.db,
-        self.learner,
-        row,
-        self.selected,
-        self.cache,
-        self.parts,
-        self.excluded,
-        self.budget,
-    )
+    item, fact, reason = cached(self, row)
     if reason:
         self.unknown[reason] += 1
         self.incomplete = True
