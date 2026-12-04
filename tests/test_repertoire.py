@@ -29,6 +29,249 @@ def game(white, black, moves, result="1-0", *, second=None):
 '''
 
 
+def _repertoire_graph_controls(db, tmp_path, source, monkeypatch):
+    """Exercise graph reuse against isolated copies of this workflow's actual data."""
+    from collections import Counter
+    from types import SimpleNamespace
+
+    import chess_coach.classification_inputs as inputs
+    import chess_coach.repertoire as repertoire
+    from chess_coach.recurrence_snapshot import read_snapshot
+    from chess_coach.style_projection_graph import graph_scope
+
+    assert not db.connection.in_transaction
+    clone = Database(tmp_path / ".runtime" / "data" / "repertoire-scope.sqlite")
+    other = Database(tmp_path / ".runtime" / "data" / "repertoire-other.sqlite")
+    db.connection.backup(clone.connection)
+    db.connection.backup(other.connection)
+    connection = clone.connection
+    dataset = connection.execute(
+        "SELECT id FROM opening_datasets WHERE version=?", ("test",)
+    ).fetchone()[0]
+    real_graph = inputs._opening_graph
+    real_report = repertoire.game_report
+    loads = []
+    graph_queries = []
+
+    def observed(report_db, dataset_id):
+        loads.append((report_db.connection, dataset_id))
+        return real_graph(report_db, dataset_id)
+
+    def trace(statement):
+        normalized = " ".join(statement.lower().split())
+        if normalized.startswith("select position_key, eco, name, ply from opening_nodes"):
+            graph_queries.append("nodes")
+        if normalized.startswith("select parent_key, child_key, uci from opening_edges"):
+            graph_queries.append("edges")
+
+    def without_reuse(report_db, game_row, color, learner, *, graph_for=None):
+        return real_report(report_db, game_row, color, learner)
+
+    try:
+        connection.set_trace_callback(trace)
+        with monkeypatch.context() as patch:
+            patch.setattr(inputs, "_opening_graph", observed)
+            with monkeypatch.context() as uncached:
+                uncached.setattr(repertoire, "game_report", without_reuse)
+                baseline = repertoire_report(clone, "learner")
+            assert len(loads) == 4
+            assert Counter(graph_queries) == {"nodes": 4, "edges": 4}
+            loads.clear()
+            graph_queries.clear()
+            current = repertoire_report(clone, "learner")
+            assert current == baseline
+            assert loads == [(connection, dataset)]
+            assert Counter(graph_queries) == {"nodes": 1, "edges": 1}
+
+            app = create_app(
+                db_path=clone.path,
+                subject="learner",
+                actor="reviewer",
+                corpus="test",
+                login="login",
+                origin="https://coach.invalid",
+            )
+            client = app.test_client()
+            loads.clear()
+            assert client.get("/repertoire", base_url="https://coach.invalid").status_code == 403
+            assert not loads
+            response = client.get(
+                "/repertoire",
+                base_url="https://coach.invalid",
+                headers={"Tailscale-User-Login": "login"},
+            )
+            assert response.status_code == 200 and b"/repertoire/games/1" in response.data
+            assert len(loads) == 1 and loads[0][1] == dataset
+
+            progress = [0]
+
+            def progress_handler():
+                progress[0] += 1
+                return 0
+
+            connection.set_progress_handler(progress_handler, 1)
+            try:
+                connection.execute("BEGIN")
+                assert repertoire_report(clone, "learner") == baseline
+                assert connection.in_transaction
+                before_progress = progress[0]
+                connection.execute("SELECT SUM(ply) FROM positions").fetchone()
+                assert progress[0] > before_progress
+                connection.rollback()
+            finally:
+                connection.set_progress_handler(None, 0)
+
+            with read_snapshot(clone):
+                graph = inputs.opening_graph(clone, dataset)
+                budget = SimpleNamespace(failed=False)
+                with graph_scope(connection, {dataset: graph}, budget):
+                    loads.clear()
+                    assert repertoire_report(clone, "learner") == baseline
+                    assert not loads
+                    with graph_scope(connection, {dataset: graph}, budget):
+                        assert repertoire_report(clone, "learner") == baseline
+                    assert repertoire_report(clone, "learner") == baseline
+                    with pytest.raises(ValueError, match="graph source unavailable"):
+                        repertoire_report(other, "learner")
+                    assert budget.failed
+                    assert connection.in_transaction
+
+            warm_budget = SimpleNamespace(failed=False)
+            visited = []
+            loads.clear()
+            other.connection.execute("BEGIN")
+
+            def foreign_scope_after_first(report_db, game_row, color, learner, *, graph_for=None):
+                visited.append(game_row["id"])
+                if len(visited) == 2:
+                    assert loads == [(connection, dataset)]
+                    with graph_scope(other.connection, {dataset: graph}, warm_budget):
+                        return real_report(report_db, game_row, color, learner, graph_for=graph_for)
+                return real_report(report_db, game_row, color, learner, graph_for=graph_for)
+
+            try:
+                with monkeypatch.context() as warm:
+                    warm.setattr(repertoire, "game_report", foreign_scope_after_first)
+                    with pytest.raises(ValueError, match="graph source unavailable"):
+                        repertoire_report(clone, "learner")
+                assert len(visited) == 2 and warm_budget.failed
+                assert not connection.in_transaction and other.connection.in_transaction
+            finally:
+                other.connection.rollback()
+
+            connection.execute("CREATE TEMP TABLE report_write_probe(value INTEGER)")
+            connection.commit()
+            connection.execute("BEGIN")
+
+            def write_during_report(report_db, *args, **kwargs):
+                report_db.connection.execute("INSERT INTO report_write_probe VALUES (1)")
+                return real_report(report_db, *args, **kwargs)
+
+            with monkeypatch.context() as injection:
+                injection.setattr(repertoire, "game_report", write_during_report)
+                with pytest.raises(ValueError, match="repertoire source changed"):
+                    repertoire_report(clone, "learner")
+            assert connection.in_transaction
+            assert connection.execute("SELECT COUNT(*) FROM report_write_probe").fetchone()[0] == 1
+            connection.rollback()
+
+            connection.execute("BEGIN")
+            before_changes = connection.total_changes
+
+            def change_schema(report_db, *args, **kwargs):
+                report_db.connection.execute("CREATE TEMP TABLE report_schema_probe(value INTEGER)")
+                return real_report(report_db, *args, **kwargs)
+
+            with monkeypatch.context() as injection:
+                injection.setattr(repertoire, "game_report", change_schema)
+                with pytest.raises(ValueError, match="repertoire source changed"):
+                    repertoire_report(clone, "learner")
+            assert connection.in_transaction and connection.total_changes == before_changes
+            connection.rollback()
+
+            other.connection.execute("BEGIN")
+
+            def change_connection(report_db, *args, **kwargs):
+                report_db.connection = other.connection
+                return real_report(report_db, *args, **kwargs)
+
+            try:
+                with monkeypatch.context() as injection:
+                    injection.setattr(repertoire, "game_report", change_connection)
+                    with pytest.raises(ValueError, match="repertoire source changed"):
+                        repertoire_report(clone, "learner")
+                assert not connection.in_transaction
+                assert other.connection.in_transaction
+            finally:
+                clone.connection = connection
+                other.connection.rollback()
+
+            row = connection.execute(
+                "SELECT id,fen FROM positions WHERE game_id=1 ORDER BY ply LIMIT 1"
+            ).fetchone()
+            fields = row["fen"].split()
+            fields[-1] = str(int(fields[-1]) + 1)
+            connection.execute(
+                "UPDATE positions SET fen=? WHERE id=?", (" ".join(fields), row["id"])
+            )
+            connection.commit()
+            loads.clear()
+            changed_position = repertoire_report(clone, "learner")
+            assert loads == [(connection, dataset)]
+            assert not next(g for g in baseline["games"] if g["id"] == 1)["classification_stale"]
+            assert next(g for g in changed_position["games"] if g["id"] == 1)[
+                "classification_stale"
+            ]
+            assert repertoire_report(other, "learner") == baseline
+            connection.execute("UPDATE positions SET fen=? WHERE id=?", (row["fen"], row["id"]))
+            connection.commit()
+            assert repertoire_report(clone, "learner") == baseline
+
+            node = connection.execute(
+                "SELECT id,name FROM opening_nodes WHERE dataset_id=? ORDER BY id LIMIT 1",
+                (dataset,),
+            ).fetchone()
+            connection.execute(
+                "UPDATE opening_nodes SET name=? WHERE id=?",
+                ((node["name"] or "") + " changed", node["id"]),
+            )
+            connection.commit()
+            loads.clear()
+            changed_graph = repertoire_report(clone, "learner")
+            assert loads == [(connection, dataset)]
+            assert changed_graph["stale"] > baseline["stale"]
+            assert repertoire_report(other, "learner") == baseline
+            connection.execute(
+                "UPDATE opening_nodes SET name=? WHERE id=?", (node["name"], node["id"])
+            )
+            connection.commit()
+            assert repertoire_report(clone, "learner") == baseline
+
+            import_openings(clone, source, version="scope-second", source_url="cc0://scope-second")
+            second = connection.execute(
+                "SELECT id FROM opening_datasets WHERE version=?", ("scope-second",)
+            ).fetchone()[0]
+            config = PipelineConfig(
+                learner="learner",
+                opening_version="scope-second",
+                opening_source="cc0://scope-second",
+                classifier_version="1.1.0",
+            )
+            assert run_opening(clone, 1, game_input(clone, 1), config)["status"] == "complete"
+            loads.clear()
+            mixed = repertoire_report(clone, "learner")
+            assert Counter(dataset_id for _, dataset_id in loads) == {dataset: 1, second: 1}
+            assert (
+                next(g for g in mixed["games"] if g["id"] == 1)["opening"]["dataset_id"] == second
+            )
+            assert repertoire_report(other, "learner") == baseline
+    finally:
+        clone.connection = connection
+        connection.set_trace_callback(None)
+        clone.close()
+        other.close()
+
+
 def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypatch):
     data_dir = tmp_path / ".runtime" / "data"
     data_dir.mkdir(parents=True, mode=0o700)
@@ -154,6 +397,7 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypa
     fake_retained = _fixture_retained_search
     monkeypatch.setattr(opening_search, "retained_search", fake_retained)
     db.connection.commit()
+    _repertoire_graph_controls(db, tmp_path, source, monkeypatch)
     monkeypatch.setenv("CHESS_SUBJECT", "learner")
     engine_calls = []
 
