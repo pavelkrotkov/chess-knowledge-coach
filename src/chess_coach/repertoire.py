@@ -2,53 +2,21 @@
 
 from types import SimpleNamespace
 
-from . import classification_inputs
 from .opening_snapshot import SOURCE, VERSION
 from .recurrence_snapshot import read_snapshot
 from .repertoire_game import game_detail as game_detail
 from .repertoire_game import game_report
+from .repertoire_graph_context import graph_context
 from .repertoire_groups import groups
 from .repertoire_limit import MAX_GAMES
 from .repertoire_recurring import recurring
 from .style_time_candidates import recent_games
 
 
-def _graph_context(db, connection):
-    versions = (
-        connection.total_changes,
-        connection.execute("PRAGMA main.schema_version").fetchone()[0],
-        connection.execute("PRAGMA temp.schema_version").fetchone()[0],
-    )
-    graphs = {}
-
-    def check():
-        current = (
-            connection.total_changes,
-            connection.execute("PRAGMA main.schema_version").fetchone()[0],
-            connection.execute("PRAGMA temp.schema_version").fetchone()[0],
-        )
-        if db.connection is not connection or not connection.in_transaction or current != versions:
-            raise ValueError("repertoire source changed")
-
-    def graph_for(dataset):
-        check()
-
-        def load():
-            if dataset not in graphs:
-                graphs[dataset] = classification_inputs.opening_graph(db, dataset)
-            return graphs[dataset]
-
-        graph = classification_inputs.projection_graph(connection, dataset, load)
-        check()
-        return graph
-
-    return graph_for, check
-
-
 def repertoire_report(db, learner):
     connection = db.connection
     with read_snapshot(SimpleNamespace(connection=connection)):
-        graph_for, check = _graph_context(db, connection)
+        graph_for, check = graph_context(db, connection)
         rows, coverage = recent_games(db, learner, limit=MAX_GAMES)
         games = [
             {
