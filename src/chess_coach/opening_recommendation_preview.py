@@ -15,7 +15,7 @@ from .opening_recommendation_snapshot import rationale_snapshot
 from .opening_recommendation_text import annotate, note
 from .opening_revision_course import preview as course_preview
 from .opening_revision_output import finish as finish_revision
-from .opening_study_source import fingerprint
+from .opening_study_source import confirm, fingerprint
 
 SECONDS = 25
 
@@ -62,7 +62,12 @@ def legacy(db, root, learner, game_id, position_id, move, *, deadline=None, with
                 "_identity": identity,
                 "_deadline": budget.expires,
                 "_revision_check": partial(
-                    finish_revision, db, root, learner, report, report["_target_confirm"]
+                    confirm,
+                    paths,
+                    before,
+                    partial(finish_revision, db, root, learner, report, report["_target_confirm"]),
+                    budget,
+                    "opening recommendation source changed",
                 ),
             }
             if with_identity

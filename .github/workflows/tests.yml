@@ -50,38 +50,3 @@ jobs:
           uv run python -c 'import sqlite3, sys; assert sys.version_info[:3] == (3, 12, 13), sys.version; print("Python:", sys.version); print("SQLite:", sqlite3.sqlite_version); print("SQLite source:", sqlite3.connect(":memory:").execute("SELECT sqlite_source_id()").fetchone()[0])'
           uv run pytest -vv --cov --cov-report=term-missing --cov-precision=2
           uv run coverage json -o - | uv run python -c 'import json, sys; total = json.load(sys.stdin)["totals"]["percent_covered"]; print(f"Unrounded coverage: {total:.6f}%")'
-
-  # Temporary, fixed-node diagnostic. This job does not qualify the PR.
-  diagnostic-812-nonqualification:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    env:
-      UV_PYTHON: "3.12.13"
-      CHESS_COACH_812_DIAGNOSTIC: "1"
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: "3.12.13"
-      - name: Set up uv
-        uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-      - name: Set up Node
-        uses: actions/setup-node@v7
-        with:
-          node-version: "22"
-      - name: Install dependencies
-        run: uv sync --dev
-      - name: Install JavaScript quality tools
-        run: npm ci --ignore-scripts
-      - name: Run fixed diagnostic node
-        timeout-minutes: 15
-        run: |
-          uv run python -c 'import sqlite3, sys; assert sys.version_info[:3] == (3, 12, 13), sys.version; print("Python:", sys.version); print("SQLite:", sqlite3.sqlite_version); print("SQLite source:", sqlite3.connect(":memory:").execute("SELECT sqlite_source_id()").fetchone()[0])'
-          uv run pytest -vv -rP --cov --cov-report=term-missing --cov-precision=2 tests/test_style_choices.py::test_duplicate_imports_do_not_count_as_independent_games
-          uv run coverage json -o - | uv run python -c 'import json, sys; total = json.load(sys.stdin)["totals"]["percent_covered"]; print(f"Unrounded coverage: {total:.6f}%")'

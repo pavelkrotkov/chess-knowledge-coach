@@ -28,7 +28,7 @@ def inputs(db, root, learner, report, decision, moves, nominal):
     budget = report["_budget"]
     deadline = min(budget.expires, time.monotonic() + 12)
     projection = projection_read(root, learner, database=db.path, deadline=deadline)
-    report["_style_confirmation"] = (deadline, projection)
+    report["_style_confirmation"] = (budget.expires, projection)
     if projection is None:
         report["_owned_projection"] = {"status": "unavailable"}
     else:

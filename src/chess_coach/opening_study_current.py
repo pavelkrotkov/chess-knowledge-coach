@@ -2,13 +2,14 @@
 
 import sqlite3
 from contextlib import contextmanager
+from functools import partial
 from types import SimpleNamespace
 
 from .fact_fingerprint import canonical
 from .opening_queue_budget import study_budget
 from .opening_study_course import build
 from .opening_study_revision import current, watched
-from .opening_study_source import fingerprint
+from .opening_study_source import confirm, fingerprint
 from .schema_compat import readonly
 
 
@@ -26,11 +27,15 @@ def admitted(
     browser=False,
     bounded=False,
 ):
+    database = database.resolve(strict=True)
+    identity = fingerprint([database])
     connection = sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=1)
-    connection.row_factory = sqlite3.Row
-    readonly(connection, database)
-    connection.execute("PRAGMA query_only=ON")
     try:
+        connection.row_factory = sqlite3.Row
+        readonly(connection, database)
+        connection.execute("PRAGMA query_only=ON")
+        if fingerprint([database]) != identity:
+            raise ValueError("opening database changed")
         db = SimpleNamespace(path=database, connection=connection)
         budget = study_budget(db, browser=browser)
         deadline = budget.expires if browser or bounded else None
@@ -49,23 +54,21 @@ def admitted(
             budget.check()
             course = build(first, version, game, position, move)
             files, deadline = watched(first, directory, root, budget, deadline)
-            before = fingerprint(files)
+            before = [*identity, *fingerprint(files)]
+            files = [database, *files]
             budget.check()
-            second = current(db, root, learner, game, position, move, version, deadline=deadline)
-            budget.check()
-            if canonical(build(second, version, game, position, move)) != canonical(course):
-                raise ValueError("opening preview changed")
+            if "_revision_check" not in first:
+                second = current(
+                    db, root, learner, game, position, move, version, deadline=deadline
+                )
+                budget.check()
+                if canonical(build(second, version, game, position, move)) != canonical(course):
+                    raise ValueError("opening preview changed")
         except ValueError:
             budget.check()
             raise
 
-        def check():
-            budget.check()
-            if fingerprint(files) != before:
-                raise ValueError("opening source changed")
-            if "_revision_check" in first:
-                first["_revision_check"]()
-            budget.check()
+        check = partial(confirm, files, before, first.get("_revision_check"), budget)
 
         check()
         yield course, budget, check

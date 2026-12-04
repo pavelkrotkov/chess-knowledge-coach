@@ -1509,12 +1509,7 @@ def test_duplicate_imports_do_not_count_as_independent_games(monkeypatch, tmp_pa
     _short_mate_index_workflow(tmp_path, monkeypatch)
     _immediate_mate_index_workflow(tmp_path, monkeypatch)
     _mate_defense_index_workflow(tmp_path, monkeypatch)
-    import os
-
-    if os.environ.get("CHESS_COACH_812_DIAGNOSTIC") == "1":
-        _opening_fit_diagnostic(monkeypatch, tmp_path)
-    else:
-        _opening_fit_route(monkeypatch, tmp_path)
+    _opening_fit_route(monkeypatch, tmp_path)
     _forcing_response_index_workflow(tmp_path, monkeypatch)
 
 
@@ -5145,158 +5140,6 @@ def _forcing_response_index_workflow(tmp_path, monkeypatch):
         assert hashlib.sha256(db_path.read_bytes()).hexdigest() == before
 
 
-def _opening_fit_diagnostic(monkeypatch, tmp_path):
-    """Trace only bounded scalar outcomes from the actual selected workflow."""
-    import sys
-    import time
-    from collections import deque
-    from contextlib import contextmanager
-    from typing import Any
-
-    import chess_coach.opening_recommendation_preview as recommendation
-    import chess_coach.opening_revision_output as revision_output
-    import chess_coach.opening_revision_style as revision_style
-    import chess_coach.opening_study_current as study_current
-    import chess_coach.style_projection_read as projection_read
-
-    events = deque(maxlen=100)
-    absent = object()
-    state: dict[str, Any] = {
-        "phase": "standalone",
-        "deadline": None,
-        "expected": absent,
-        "total": 0,
-        "admissions": 0,
-        "entered": 0,
-        "yielded": 0,
-        "first": 0,
-        "second": 0,
-    }
-    started = time.monotonic()
-
-    def event(stage, outcome):
-        now = time.monotonic()
-        deadline = state["deadline"]
-        state["total"] += 1
-        events.append(
-            (
-                state["phase"],
-                stage,
-                outcome,
-                round(now - started, 3),
-                None if deadline is None else round(deadline - now, 3),
-            )
-        )
-
-    def passthrough(stage, function):
-        def call(*args, **kwargs):
-            previous = state["deadline"]
-            if stage == "read":
-                state["deadline"] = kwargs.get("deadline")
-            event(stage, "start")
-            try:
-                result = function(*args, **kwargs)
-                outcome = "none" if result is None else "present"
-                if stage == "confirmed":
-                    outcome = result is not None
-                if stage == "read" and state["expected"] is not absent:
-                    outcome = "equal" if result == state["expected"] else "different"
-                    if result is None:
-                        outcome = "none_equal" if result == state["expected"] else "none_different"
-                event(stage, outcome)
-                return result
-            except Exception as error:
-                event(stage, type(error).__name__)
-                raise
-            finally:
-                state["deadline"] = previous
-
-        return call
-
-    current_style = revision_output._style_current
-
-    def style_check(db, root, learner, report):
-        previous = state["expected"]
-        confirmation = report.get("_style_confirmation")
-        state["expected"] = confirmation[1] if confirmation is not None else absent
-        try:
-            return passthrough("style_check", current_style)(db, root, learner, report)
-        finally:
-            state["expected"] = previous
-
-    current = study_current.current
-
-    def tracked_current(*args, **kwargs):
-        previous = state["phase"]
-        is_first = kwargs.get("with_identity", False)
-        state["phase"] = "first" if is_first else "second"
-        state["first" if is_first else "second"] += 1
-        try:
-            result = passthrough("current", current)(*args, **kwargs)
-            state["phase"] = "initial_guard" if not is_first else previous
-            return result
-        except Exception:
-            state["phase"] = previous
-            raise
-
-    original_admitted = study_current.admitted
-
-    @contextmanager
-    def tracked_admitted(*args, **kwargs):
-        previous = state["phase"]
-        state["phase"] = "admission_enter"
-        state["admissions"] += 1
-        event("admitted", "start")
-        try:
-            with original_admitted(*args, **kwargs) as value:
-                state["entered"] += 1
-                event("admitted", "entered")
-                state["phase"] = "after_yield"
-                state["yielded"] += 1
-                yield value
-        except Exception as error:
-            event("admitted", type(error).__name__)
-            raise
-        finally:
-            event("admitted", "exit")
-            state["phase"] = previous
-
-    def mark(stage):
-        state["phase"] = stage
-        event("intentional_mutation", True)
-
-    with monkeypatch.context() as diagnostic:
-        read = passthrough("read", projection_read.read)
-        diagnostic.setattr(projection_read, "read", read)
-        diagnostic.setattr(revision_style, "projection_read", read)
-        for stage in ("capture", "latest", "confirmed"):
-            diagnostic.setattr(
-                projection_read, stage, passthrough(stage, getattr(projection_read, stage))
-            )
-        diagnostic.setattr(revision_output, "_style_current", style_check)
-        diagnostic.setattr(
-            recommendation, "legacy", passthrough("recommendation", recommendation.legacy)
-        )
-        diagnostic.setattr(study_current, "current", tracked_current)
-        diagnostic.setattr(study_current, "admitted", tracked_admitted)
-        diagnostic.setattr(
-            sys.modules[__name__], "_opening_fit_diagnostic_marker", mark, raising=False
-        )
-        try:
-            _opening_fit_route(monkeypatch, tmp_path)
-        except Exception as error:
-            error.add_note("whole-route projection diagnostic emitted in captured output")
-            raise
-        finally:
-            dropped = max(0, state["total"] - len(events))
-            print(
-                f"projection diagnostic: {list(events)}; total={state['total']}; "
-                f"overflow={dropped > 0}; dropped={dropped}; "
-                f"admissions={state['admissions']}; entered={state['entered']}; "
-                f"yielded={state['yielded']}; first={state['first']}; second={state['second']}"
-            )
-
-
 def _opening_fit_route(monkeypatch, tmp_path):
     """A normal choices request admits current owned evidence and public windows in memory."""
     import html
@@ -8085,7 +7928,13 @@ def _opening_fit_route(monkeypatch, tmp_path):
 
                 # The selected recommendation is a new immutable version of
                 # the normal course, preserving the prior preview and PGN.
+                # An expired acquisition slice must not replace the outer deadline.
+                from types import SimpleNamespace
+
+                import chess_coach.opening_revision_output as revision_output
+                import chess_coach.opening_revision_style as revision_style
                 import chess_coach.ops_opening_profile as selected_cli
+                import chess_coach.style_projection_read as projection_reader
                 import chess_coach.web_opening_course as selected_web
                 from chess_coach.opening_recommendation_preview import (
                     legacy as legacy_recommendation,
@@ -8101,6 +7950,57 @@ def _opening_fit_route(monkeypatch, tmp_path):
                 from chess_coach.opening_study_course import build as build_study
                 from chess_coach.opening_study_current import admitted as admitted_study
                 from chess_coach.opening_study_source import fingerprint as source_fingerprint
+
+                acquired = []
+                bounded_report = {"_budget": SimpleNamespace(expires=130.0)}
+
+                def unavailable_projection(_root, _learner, *, database, deadline):
+                    acquired.append(deadline)
+                    return None
+
+                with checked_read.context() as temporal:
+                    temporal.setattr(
+                        revision_style, "time", SimpleNamespace(monotonic=lambda: 100.0)
+                    )
+                    temporal.setattr(revision_style, "projection_read", unavailable_projection)
+                    revision_style.inputs(
+                        nomination_db, recent_root, "learner", bounded_report, {}, [], None
+                    )
+                    assert acquired == [112.0]
+                    assert bounded_report["_style_confirmation"] == (130.0, None)
+                    temporal.setattr(projection_reader, "read", unavailable_projection)
+                    temporal.setitem(sys.modules, "time", SimpleNamespace(monotonic=lambda: 113.0))
+                    revision_output._style_current(
+                        nomination_db, recent_root, "learner", bounded_report
+                    )
+                    assert acquired[-1] == 130.0
+                    temporal.setitem(sys.modules, "time", SimpleNamespace(monotonic=lambda: 130.0))
+                    with pytest.raises(ValueError, match="deadline"):
+                        revision_output._style_current(
+                            nomination_db, recent_root, "learner", bounded_report
+                        )
+
+                # The actual reader independently limits each read to twelve seconds.
+                deadlines = []
+
+                def capture_deadline(_db, _learner, budget):
+                    deadlines.append(budget.deadline)
+                    raise ValueError("bounded synthetic read")
+
+                with checked_read.context() as per_read:
+                    per_read.setattr(
+                        projection_reader, "time", SimpleNamespace(monotonic=lambda: 113.0)
+                    )
+                    per_read.setattr(projection_reader, "planning", lambda *_args: (None, None))
+                    per_read.setattr(
+                        projection_reader,
+                        "private_database",
+                        lambda *_args, **_kwargs: nullcontext(nomination_db),
+                    )
+                    per_read.setattr(projection_reader, "capture", capture_deadline)
+                    assert projection_reader.read(recent_root, "learner", deadline=130.0) is None
+                    assert projection_reader.read(recent_root, "learner", deadline=120.0) is None
+                    assert deadlines == [125.0, 120.0]
 
                 game_id, decision_id = exemplar["game_id"], exemplar["position_id"]
                 legacy = legacy_preview(
@@ -8268,8 +8168,6 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     ]
                     before_paths = source_fingerprint(selected_course["_paths"])
                     try:
-                        if marker := globals().get("_opening_fit_diagnostic_marker"):
-                            marker("intentional_proof_write")
                         absent.write_text("{}")
                         absent.chmod(0o400)
                         assert source_fingerprint(selected_course["_paths"]) != before_paths
@@ -8299,8 +8197,6 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     before_paths = source_fingerprint(selected_course["_paths"])
                     check()
                     try:
-                        if marker := globals().get("_opening_fit_diagnostic_marker"):
-                            marker("intentional_projection_write")
                         absent_style.write_text("{}")
                         absent_style.chmod(0o400)
                         assert source_fingerprint(selected_course["_paths"]) == before_paths
@@ -8308,6 +8204,90 @@ def _opening_fit_route(monkeypatch, tmp_path):
                             check()
                     finally:
                         absent_style.unlink()
+
+                # The first preview's course index must remain pinned through watch setup.
+                import os
+
+                import chess_coach.opening_study_current as study_current
+
+                broadcast_index = recent_planning / INDEX_NAME
+                assert broadcast_index in selected_course["_paths"]
+                original_watched = study_current.watched
+                broadcast_stat = broadcast_index.stat()
+                changed_before_watch = []
+
+                def changed_watched(*args, **kwargs):
+                    result = original_watched(*args, **kwargs)
+                    os.utime(
+                        broadcast_index,
+                        ns=(broadcast_stat.st_atime_ns, broadcast_stat.st_mtime_ns + 1_000_000),
+                    )
+                    changed_before_watch.append(True)
+                    return result
+
+                try:
+                    with checked_read.context() as race:
+                        race.setattr(study_current, "watched", changed_watched)
+                        with (
+                            pytest.raises(ValueError, match="recommendation source changed"),
+                            admitted_study(
+                                nomination_path,
+                                recent_planning,
+                                recent_root,
+                                "learner",
+                                game_id,
+                                decision_id,
+                                "b1c3",
+                                selected_course["version"],
+                                browser=True,
+                            ),
+                        ):
+                            pytest.fail("changed source was admitted")
+                    assert changed_before_watch == [True]
+                finally:
+                    os.utime(
+                        broadcast_index,
+                        ns=(broadcast_stat.st_atime_ns, broadcast_stat.st_mtime_ns),
+                    )
+
+                # A replaced path must not be rebound to an already opened handle.
+                import shutil
+
+                isolated_db = tmp_path / "study-open-identity.sqlite"
+                replacement_db = tmp_path / "study-replacement.sqlite"
+                shutil.copyfile(nomination_path, isolated_db)
+                shutil.copyfile(nomination_path, replacement_db)
+                callbacks = []
+                synthetic_first = {
+                    **selected_course,
+                    "_deadline": time.monotonic() + 25,
+                    "_revision_check": lambda: callbacks.append(True),
+                }
+
+                def replace_after_open(*args, **kwargs):
+                    result = original_watched(*args, **kwargs)
+                    os.replace(replacement_db, isolated_db)
+                    return result
+
+                with checked_read.context() as replacement:
+                    replacement.setattr(study_current, "current", lambda *_a, **_k: synthetic_first)
+                    replacement.setattr(study_current, "watched", replace_after_open)
+                    with (
+                        pytest.raises(ValueError, match="opening source changed"),
+                        admitted_study(
+                            isolated_db,
+                            recent_planning,
+                            recent_root,
+                            "learner",
+                            game_id,
+                            decision_id,
+                            "b1c3",
+                            selected_course["version"],
+                            browser=True,
+                        ),
+                    ):
+                        pytest.fail("replaced database path was admitted")
+                assert not callbacks
             assert hashlib.sha256(nomination_path.read_bytes()).hexdigest() == nomination_hash
             import chess_coach.opening_fork_nomination_source as nomination_source
 
