@@ -8070,20 +8070,107 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     assert legacy_study["course"]["preview_version"] == legacy["version"]
                     check()
 
-                with admitted_study(
-                    nomination_path,
-                    recent_planning,
-                    recent_root,
-                    "learner",
-                    game_id,
-                    decision_id,
-                    "b1c3",
-                    old_recommendation["version"],
-                    browser=True,
-                ) as (old_study, _budget, check):
-                    assert old_study["course"]["preview_version"] == old_recommendation["version"]
-                    assert len(old_study["course"]["chapters"]) == 2
-                    check()
+                # Diagnose the actual admission path without changing its limits or reads.
+                from typing import Any
+
+                import chess_coach.opening_revision_style as revision_style
+                import chess_coach.opening_study_current as study_current
+                import chess_coach.style_projection_read as projection_read
+
+                events = []
+                timing: dict[str, Any] = {
+                    "phase": "first",
+                    "calls": 0,
+                    "deadline": None,
+                    "overflow": 0,
+                }
+                started = time.monotonic()
+
+                def event(stage, outcome):
+                    now = time.monotonic()
+                    remaining = timing["deadline"]
+                    entry = (
+                        timing["phase"],
+                        stage,
+                        outcome,
+                        round(now - started, 3),
+                        None if remaining is None else round(remaining - now, 3),
+                    )
+                    if len(events) < 100:
+                        events.append(entry)
+                    else:
+                        timing["overflow"] += 1
+
+                def passthrough(stage, function):
+                    def call(*args, **kwargs):
+                        previous = timing["deadline"]
+                        if stage == "read":
+                            timing["deadline"] = kwargs.get("deadline")
+                        event(stage, "start")
+                        try:
+                            result = function(*args, **kwargs)
+                            outcome = "none" if result is None else "present"
+                            if stage == "read" and result is not None:
+                                outcome = "equal" if result == prepared_style else "different"
+                            event(stage, outcome)
+                            return result
+                        except Exception as error:
+                            event(stage, type(error).__name__)
+                            raise
+                        finally:
+                            timing["deadline"] = previous
+
+                    return call
+
+                current = study_current.current
+
+                def tracked_current(*args, **kwargs):
+                    timing["calls"] += 1
+                    timing["phase"] = "first" if timing["calls"] == 1 else "second"
+                    try:
+                        return passthrough("current", current)(*args, **kwargs)
+                    finally:
+                        if timing["calls"] >= 2:
+                            timing["phase"] = "initial_guard"
+
+                with checked_read.context() as diagnostic:
+                    read = passthrough("read", projection_read.read)
+                    diagnostic.setattr(projection_read, "read", read)
+                    diagnostic.setattr(revision_style, "projection_read", read)
+                    for stage in ("capture", "latest", "confirmed"):
+                        diagnostic.setattr(
+                            projection_read,
+                            stage,
+                            passthrough(stage, getattr(projection_read, stage)),
+                        )
+                    diagnostic.setattr(study_current, "current", tracked_current)
+                    stack = contextlib.ExitStack()
+                    try:
+                        old_study, _budget, check = stack.enter_context(
+                            admitted_study(
+                                nomination_path,
+                                recent_planning,
+                                recent_root,
+                                "learner",
+                                game_id,
+                                decision_id,
+                                "b1c3",
+                                old_recommendation["version"],
+                                browser=True,
+                            )
+                        )
+                    except Exception as error:
+                        error.add_note(
+                            f"projection diagnostic: {events}; "
+                            f"overflow={timing['overflow'] > 0}; dropped={timing['overflow']}"
+                        )
+                        raise
+                    with stack:
+                        assert (
+                            old_study["course"]["preview_version"] == old_recommendation["version"]
+                        )
+                        assert len(old_study["course"]["chapters"]) == 2
+                        check()
 
                 # Even an absent watched proof attempt becoming present must
                 # invalidate the exact course before a Study action proceeds.
