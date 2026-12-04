@@ -1257,6 +1257,10 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypa
 
     # Prepare one public result with the same all-root synthetic engine used below.
     from chess_coach.opening_public_comparison_prepare import prepare as prepare_public_comparison
+    from chess_coach.opening_public_comparison_read import key as comparison_key
+    from chess_coach.opening_public_comparison_read import legacy_key as comparison_legacy_key
+    from chess_coach.opening_public_proof_files import ATTEMPTS as COMPARISON_ATTEMPTS
+    from chess_coach.opening_public_proof_files import _path as comparison_slot
 
     with monkeypatch.context() as public_engine:
         public_engine.setattr(opening_search, "retained_search", all_roots)
@@ -1301,6 +1305,25 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypa
         )
         scores["reference"] = 150
         assert worse_public["status"] == "materially_worse"
+        old_comparison_key = comparison_key(chosen["selection"])
+        old_comparison_slots = {
+            comparison_slot(reference_dir, old_comparison_key, attempt): (
+                comparison_slot(reference_dir, old_comparison_key, attempt).read_bytes()
+                if comparison_slot(reference_dir, old_comparison_key, attempt).exists()
+                else None
+            )
+            for attempt in range(COMPARISON_ATTEMPTS)
+        }
+        old_comparison_envelopes = {
+            path: json.loads(raw) for path, raw in old_comparison_slots.items() if raw is not None
+        }
+        assert len(old_comparison_envelopes) == 2
+        assert all(
+            envelope["binding"] == old_comparison_key
+            and envelope["payload"]["selection"] == chosen["selection"]
+            and envelope["payload"]["configuration"]
+            for envelope in old_comparison_envelopes.values()
+        )
         assert all(
             hashlib.sha256(path.read_bytes()).hexdigest() == value
             for path, value in previous_public.items()
@@ -2902,15 +2925,37 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypa
     experiment_db.connection.commit()
     unknown = inventory(experiment_db, tmp_path, "learner")
     assert unknown["sample_failed"] >= 1 and unknown["sample_incomplete"]
-    stale_public = next(
-        item["comparison"]
+    changed_comparison = next(
+        item
         for group in unknown["contexts"].values()
         for parent in group["parents"]
         for item in parent["items"]
         if item["selection"]["parent"] == chosen["selection"]["parent"]
         and item["selection"]["move"] == chosen["selection"]["move"]
     )
-    assert stale_public["status"] == "stale"
+    changed_selection = changed_comparison["selection"]
+    assert changed_selection["sample_identity"] != chosen["selection"]["sample_identity"]
+    assert context_token(changed_selection) != choice
+    assert comparison_key(changed_selection) != old_comparison_key
+    with pytest.raises(ValueError, match="opening selection changed"):
+        select_context(unknown, choice)
+    for binding in (comparison_key(changed_selection), comparison_legacy_key(changed_selection)):
+        for attempt in range(COMPARISON_ATTEMPTS):
+            slot = comparison_slot(reference_dir, binding, attempt)
+            assert not slot.exists() and not slot.is_symlink()
+    assert changed_comparison["comparison"] == {"status": "unmeasured"}
+    for path, raw in old_comparison_slots.items():
+        if raw is None:
+            assert not path.exists() and not path.is_symlink()
+        else:
+            assert path.read_bytes() == raw
+            envelope = json.loads(path.read_bytes())
+            assert envelope == old_comparison_envelopes[path]
+            assert envelope["binding"] == old_comparison_key
+            assert (
+                envelope["payload"]["configuration"]
+                == old_comparison_envelopes[path]["payload"]["configuration"]
+            )
 
     unknown_distances = [
         item["distance"]
