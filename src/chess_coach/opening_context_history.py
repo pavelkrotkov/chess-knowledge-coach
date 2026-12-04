@@ -1,23 +1,31 @@
 """Collect bounded, attributable early opening contexts from original games."""
 
+from .opening_branch_early_cohort import PARENTS_PER_COLOR as PARENTS_PER_COLOR
+from .opening_branch_early_cohort import ordered as ordered
 from .opening_context_game import game as checked_game
 from .opening_explore_recent import recent
+from .style_schedule_budget import GameLimitExceeded
 
-PARENTS_PER_COLOR = 2
 
-
-def sample(db, learner, budget):
+def sample(db, learner, budget, *, include_occurrences=False):
     with budget.scope(snapshot=False):
         games, coverage = recent(db, learner)
     contexts = {"white": {}, "black": {}}
     observed = set()
     failed = 0
     checked = []
+    occurrences, identities = {}, set()
     for game, color in games:
         try:
             with budget.scope(snapshot=True):
-                values, fingerprint = checked_game(db, learner, game, color)
-        except (ValueError, TypeError, IndexError, StopIteration):
+                values, fingerprint, identity, found = checked_game(
+                    db, learner, game, color, budget
+                )
+        except (ValueError, TypeError, IndexError, StopIteration, GameLimitExceeded):
+            failed += 1
+            checked.append((game["id"], color, None))
+            continue
+        if not remember(occurrences, identities, identity, color, found):
             failed += 1
             checked.append((game["id"], color, None))
             continue
@@ -27,11 +35,14 @@ def sample(db, learner, budget):
             contexts[color][key] = contexts[color].get(key, 0) + 1
             observed.add((color, parent, move))
     incomplete = failed > 0 or any(coverage.values())
-    return games, coverage, contexts, observed, failed, incomplete, checked
+    result = games, coverage, contexts, observed, failed, incomplete, checked
+    return (*result, occurrences) if include_occurrences else result
 
 
-def ordered(contexts):
-    values = sorted(contexts.items(), key=lambda item: (-item[1], item[0]))
-    more = len(values) > PARENTS_PER_COLOR
-    tied = more and values[PARENTS_PER_COLOR - 1][1] == values[PARENTS_PER_COLOR][1]
-    return values[:PARENTS_PER_COLOR], max(0, len(values) - PARENTS_PER_COLOR), tied
+def remember(occurrences, identities, identity, color, found):
+    if identity in identities:
+        return False
+    identities.add(identity)
+    for parent, path, occurrence in found:
+        occurrences.setdefault((color, parent, path), []).append(occurrence)
+    return True

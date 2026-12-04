@@ -18,6 +18,12 @@
 <p><a href="{{ url_for("repertoire_views.opening_unfamiliar", contexts=1, choice=request.args.get("choice"), download=1, version=course.version) }}">Download this checked line as PGN</a></p>
 {% else %}
 <p>These are exploratory choices from {{ report.sample }} checked recent games, not recommendations or a claim that an entire opening is unfamiliar. History outside the checked sample, engine soundness and personal preference remain unknown.</p>
+<form method="get">
+<input type="hidden" name="contexts" value="1">
+<label><input type="checkbox" name="prefer_less_new_material" value="1"{% if report.preference == "less_new_material" %} checked{% endif %}> Prefer less new preparation material when equally qualified learning opportunities tie</label>
+<button type="submit">Update comparison</button>
+</form>
+{% if report.preference == "less_new_material" %}<p>Preference-based ranked launches are unavailable in this view; checked line previews remain available.</p>{% endif %}
 {% if report.sample_incomplete %}<p>Some history is omitted or could not be verified; the unexamined history remains unknown.</p>{% endif %}
 {% for color, group in report.contexts.items() %}
 <h3>{{ color|capitalize }}</h3>
@@ -30,10 +36,14 @@
 {% with development=parent.development %}{% include "opening_context_development.html" %}{% endwith %}
 <ul>
 {% for item in parent["items"] %}
+{% set development = parent.development %}
+{% set legacy_compatible = development.status != "provisional" or (development.reason == "individual_target_only" and development.witnesses.get(development.choice, {}).get("kind") == "fork" and development.owned.games >= 2) %}
+{% set ranked_choice = (parent.fit.status == "supported" and parent.fit.winner == item.uci) or (development.status == "provisional" and development.choice == item.uci) %}
 <li>{{ item.name }} ({{ item.eco }}) — {{ item.san }}:
 {% if item.admission == "available" %}<a href="{{ url_for("repertoire_views.opening_unfamiliar", contexts=1, choice=item.choice_token) }}">Preview this checked public line</a>.
-{% if (parent.fit.status == "supported" and parent.fit.winner == item.uci) or (parent.development.status == "provisional" and parent.development.choice == item.uci) %}<a href="{{ url_for("repertoire_views.opening_unfamiliar", ranked=1, choice=item.choice_token) }}">Open this ranked course</a>.{% endif %}
-{% if parent.development.status == "provisional" and parent.development.choice == item.uci %}<a href="{{ url_for("views.plan", opening=item.choice_token) }}">Consider related fork practice</a>.{% endif %}
+{% if report.preference is none and legacy_compatible and ranked_choice %}<a href="{{ url_for("repertoire_views.opening_unfamiliar", ranked=1, choice=item.choice_token) }}">Open this ranked course</a>.{% endif %}
+{% if report.preference is none and legacy_compatible and development.status == "provisional" and development.choice == item.uci %}<a href="{{ url_for("views.plan", opening=item.choice_token) }}">Consider related fork practice</a>.{% endif %}
+{% if report.preference is none and not legacy_compatible and ranked_choice %}Ranked course and fork-practice actions are unavailable for this comparison.{% endif %}
 {% with distance=item.distance %}{% include "opening_context_distance.html" %}{% endwith %}
 {% with comparison=item.comparison %}{% include "opening_context_comparison.html" %}{% endwith %}
 {% with owned=item.owned_comparison %}{% include "opening_context_owned.html" %}{% endwith %}

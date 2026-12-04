@@ -27,7 +27,10 @@ def preflight(db, root, subject, choice, *, budget=None):
     watched = sorted(paths(root, subject, parent))
     before = fingerprint(watched)
     budget.check()
-    report = inventory(db, root, subject, deadline=budget.expires, budget=budget)
+    state = {}
+    report = inventory(
+        db, root, subject, deadline=budget.expires, budget=budget, request_state=state
+    )
     current, item, admission = selected(report, choice, provisional=True)
     check(db, root, subject, guard, budget)
     if sorted(paths(root, subject, current)) != watched or fingerprint(watched) != before:
@@ -49,6 +52,7 @@ def preflight(db, root, subject, choice, *, budget=None):
     binding = digest(canonical(inputs))
     return {
         "budget": budget,
+        "_source_state": state,
         "guard": guard,
         "paths": watched,
         "fingerprint": before,

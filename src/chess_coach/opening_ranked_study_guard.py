@@ -2,6 +2,7 @@
 
 from .deep_selection_source import learner_key
 from .opening_context_launch_watch import paths
+from .opening_context_request_confirm import finite
 from .opening_queue_files import read
 from .opening_study_source import fingerprint
 from .opening_unfamiliar_guard import check as check_source
@@ -22,6 +23,7 @@ def guard(context, db, root, learner, directory, version, course):
     def check():
         budget.check()
         check_source(db, root, learner, context["guard"], budget)
+        finite(db, root, learner, context["_source_state"])
         current = sorted(
             path for path in paths(root, learner, context["parent"]) if path not in (directory, own)
         )
