@@ -93,6 +93,13 @@ def _tree_failure(error):
     while trace is not None:
         frame = trace.tb_frame
         if (
+            frame.f_globals.get("__name__") == "chess_coach.style_projection_directory_check"
+            and frame.f_code.co_name == "_cache"
+        ):
+            path = frame.f_locals.get("path")
+            if path is not None:
+                return "tree_directory_pycache" if path.name == "__pycache__" else "tree_directory"
+        if (
             frame.f_globals.get("__name__") == "chess_coach.style_projection_environment"
             and frame.f_code.co_name == "check_tree"
         ):
@@ -108,7 +115,7 @@ def _tree_failure(error):
 
 def _diagnostic(error):
     message = str(error)
-    if message == "projection source changed":
+    if message in {"projection source changed", "source tree changed"}:
         return _tree_failure(error)
     return {
         "opening selection changed": "selection_changed",

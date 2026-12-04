@@ -4700,6 +4700,90 @@ def _conditional_fit_workflow(
                 limits.setattr(tree_capture, "MAX_DIRS", 1)
                 with pytest.raises(Unavailable, match="directory limit"):
                     capture_tree((tree,), source_budget.check)
+            # Only irrelevant bytecode entries may change in a captured cache directory.
+            import chess_coach.style_projection_directory_check as directory_check
+            from chess_coach.style_projection_environment import check_tree
+
+            tree_budget = BrowserBudget(db)
+
+            def cache_state(name, *, source=False):
+                base = tmp_path / (name + learner_key(subject))
+                cache_dir = base / "__pycache__"
+                cache_dir.mkdir(parents=True)
+                if source:
+                    (cache_dir / "retained.py").write_text("value = 1\n")
+                paths, dirs = capture_tree((base,), tree_budget.check)
+                sources = [(item, source_identity(item.lstat())) for _, item in paths]
+                return base, cache_dir, dirs, sources
+
+            def checked_tree(base, dirs, sources):
+                check_tree([(base, base.resolve())], dirs, sources, tree_budget.check)
+
+            base, cache_dir, dirs, sources = cache_state("safe-cache-", source=True)
+            (cache_dir / "compiled.pyc").write_bytes(b"bytecode")
+            checked_tree(base, dirs, sources)
+            (cache_dir / "retained.py").write_text("value = 2\n")
+            with pytest.raises(Unavailable, match="projection source changed"):
+                checked_tree(base, dirs, sources)
+
+            for name, kind in (
+                ("added.py", "file"),
+                ("added.html", "file"),
+                ("nested", "directory"),
+                ("linked.py", "symlink"),
+            ):
+                base, cache_dir, dirs, sources = cache_state("member-" + name)
+                entry = cache_dir / name
+                if kind == "directory":
+                    entry.mkdir()
+                elif kind == "symlink":
+                    entry.symlink_to("unavailable-target.py")
+                else:
+                    entry.write_text("new source")
+                with pytest.raises(Unavailable, match="projection source changed"):
+                    checked_tree(base, dirs, sources)
+
+            base, cache_dir, dirs, sources = cache_state("replace-cache-")
+            cache_entry = next(item for item in dirs if item[0] == cache_dir)
+            cache_dir.rename(base / "previous-empty-cache")
+            cache_dir.mkdir()
+            with pytest.raises(Unavailable, match="projection source changed"):
+                directory_check.check_directories([cache_entry], sources, tree_budget.check)
+
+            base, cache_dir, dirs, sources = cache_state("race-cache-")
+            cache_entry = next(item for item in dirs if item[0] == cache_dir)
+            (cache_dir / "first.pyc").write_bytes(b"first")
+            old_identity = tree_capture._identity
+            mutated = []
+
+            def changing_identity(info):
+                if not mutated:
+                    mutated.append(True)
+                    (cache_dir / "during.pyc").write_bytes(b"second")
+                return old_identity(info)
+
+            with patch.context() as racing:
+                racing.setattr(tree_capture, "_identity", changing_identity)
+                with pytest.raises(Unavailable, match="source tree changed"):
+                    directory_check.check_directories([cache_entry], sources, tree_budget.check)
+
+            base, cache_dir, dirs, sources = cache_state("bounded-cache-")
+            cache_entry = next(item for item in dirs if item[0] == cache_dir)
+            (cache_dir / "first.pyc").write_bytes(b"first")
+            (cache_dir / "second.pyc").write_bytes(b"second")
+            with patch.context() as limits:
+                limits.setattr(directory_check, "MAX_ENTRIES", 1)
+                with pytest.raises(Unavailable, match="entry limit"):
+                    directory_check.check_directories([cache_entry], sources, tree_budget.check)
+            checks = []
+
+            def expired_during_scan():
+                checks.append(True)
+                if len(checks) > 1:
+                    raise TimeoutError("scan deadline")
+
+            with pytest.raises(TimeoutError, match="scan deadline"):
+                directory_check.check_directories([cache_entry], sources, expired_during_scan)
         supported = inventory(db, root, subject)
         parent = next(
             p for p in supported["contexts"]["white"]["parents"] if p["path"] == target_path
@@ -5060,13 +5144,39 @@ def _conditional_fit_workflow(
             goal_guard.setattr(chess.engine.SimpleEngine, "popen_uci", no_goal_solver)
             fit_item = next(item for item in parent["items"] if item["uci"] == "g1f3")
             fit_choice = token(fit_item["selection"])
-            fit_plan = goal_client.get(
-                "/plan",
-                query_string={"opening": fit_choice, "goal": "balanced", "limit": "1"},
-                base_url="https://coach.invalid",
-                headers=launch_headers,
+            import chess_coach.plan_page as plan_page
+            import chess_coach.web_views as web_views
+            from tests.native_pair_probe import _trace
+
+            plan_trace = {"stage": "unknown", "category": "unknown"}
+            with patch.context() as diagnostic:
+                diagnostic.setattr(
+                    plan_page,
+                    "selected_context",
+                    _trace(plan_page.selected_context, "preflight", plan_trace),
+                )
+                diagnostic.setattr(
+                    web_views, "daily_plan", _trace(web_views.daily_plan, "plan", plan_trace)
+                )
+                diagnostic.setattr(
+                    plan_page,
+                    "attach_context",
+                    _trace(plan_page.attach_context, "attach", plan_trace),
+                )
+                fit_plan = goal_client.get(
+                    "/plan",
+                    query_string={"opening": fit_choice, "goal": "balanced", "limit": "1"},
+                    base_url="https://coach.invalid",
+                    headers=launch_headers,
+                )
+            assert fit_plan.status_code == 200, (
+                "status={} stage={} category={} bytecode_disabled={}".format(
+                    fit_plan.status_code,
+                    plan_trace["stage"],
+                    plan_trace["category"],
+                    sys.dont_write_bytecode,
+                )
             )
-            assert fit_plan.status_code == 200
             assert b"Why this choice: it fits your observed play" in fit_plan.data
             assert b"Fit with your observed play: supported" in fit_plan.data
             assert b"Learning opportunity: provisional" in fit_plan.data
