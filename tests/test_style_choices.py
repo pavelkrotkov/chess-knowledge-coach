@@ -8171,19 +8171,6 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     )["course"]["preview_version"]
                     == handoff_course["version"]
                 )
-                with admitted_study(
-                    nomination_path,
-                    recent_planning,
-                    recent_root,
-                    "learner",
-                    game_id,
-                    decision_id,
-                    "b1c3",
-                    handoff_course["version"],
-                    browser=True,
-                ) as (handoff_study, _budget, check):
-                    assert handoff_study["course"]["preview_version"] == handoff_course["version"]
-                    check()
                 import chess_coach.opening_recommendation_web as handoff_web
 
                 with checked_read.context() as oversized:
@@ -8308,6 +8295,24 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     for path in selected_course["_paths"]
                     if path.name.startswith("opening-public-proof-") and not path.exists()
                 )
+                # A newer, previously absent owned projection is not in the
+                # legacy course path list but changes this revision rationale.
+                from chess_coach.opening_public_proof_files import _path as proof_attempt_path
+                from chess_coach.style_projection_contract import PREFIX as STYLE_PREFIX
+
+                envelopes = [
+                    json.loads(path.read_text())
+                    for path in recent_planning.glob(f"{STYLE_PREFIX}-*.json")
+                ]
+                projection_binding = next(
+                    value["binding"]
+                    for value in envelopes
+                    if value.get("payload") == prepared_style
+                )
+                absent_style = proof_attempt_path(
+                    recent_planning, projection_binding, 2, prefix=STYLE_PREFIX
+                )
+                assert not absent_style.exists()
                 with admitted_study(
                     nomination_path,
                     recent_planning,
@@ -8318,7 +8323,9 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     "b1c3",
                     handoff_course["version"],
                     browser=True,
-                ) as (_course, _budget, check):
+                ) as (handoff_study, _budget, check):
+                    assert handoff_study["course"]["preview_version"] == handoff_course["version"]
+                    check()
                     try:
                         absent.write_text("{}")
                         absent.chmod(0o400)
@@ -8326,6 +8333,14 @@ def _opening_fit_route(monkeypatch, tmp_path):
                             check()
                     finally:
                         absent.unlink()
+
+                    try:
+                        absent_style.write_text("{}")
+                        absent_style.chmod(0o400)
+                        with pytest.raises(ValueError, match="projection changed"):
+                            check()
+                    finally:
+                        absent_style.unlink()
 
                 with admitted_study(
                     nomination_path,
@@ -8354,42 +8369,6 @@ def _opening_fit_route(monkeypatch, tmp_path):
                     finally:
                         absent.unlink()
 
-                    # A newer, previously absent owned projection is not in the
-                    # legacy course path list but changes this revision rationale.
-                    from chess_coach.opening_public_proof_files import _path as proof_attempt_path
-                    from chess_coach.style_projection_contract import PREFIX as STYLE_PREFIX
-
-                    envelopes = [
-                        json.loads(path.read_text())
-                        for path in recent_planning.glob(f"{STYLE_PREFIX}-*.json")
-                    ]
-                    projection_binding = next(
-                        value["binding"]
-                        for value in envelopes
-                        if value.get("payload") == prepared_style
-                    )
-                    absent_style = proof_attempt_path(
-                        recent_planning, projection_binding, 2, prefix=STYLE_PREFIX
-                    )
-                    assert not absent_style.exists()
-                    with admitted_study(
-                        nomination_path,
-                        recent_planning,
-                        recent_root,
-                        "learner",
-                        game_id,
-                        decision_id,
-                        "b1c3",
-                        handoff_course["version"],
-                        browser=True,
-                    ) as (_course, _budget, handoff_check):
-                        try:
-                            absent_style.write_text("{}")
-                            absent_style.chmod(0o400)
-                            with pytest.raises(ValueError, match="projection changed"):
-                                handoff_check()
-                        finally:
-                            absent_style.unlink()
                     before_paths = source_fingerprint(selected_course["_paths"])
                     check()
                     try:
