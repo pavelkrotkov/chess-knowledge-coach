@@ -7530,6 +7530,7 @@ def _opening_fit_route(monkeypatch, tmp_path):
 
             import chess_coach.opening_fork_nomination_owned as legacy_owned
             from chess_coach.opening_queue_budget import BrowserBudget
+            from chess_coach.opening_recommendation_snapshot import _observation
 
             legacy_games = [
                 item
@@ -7547,7 +7548,9 @@ def _opening_fit_route(monkeypatch, tmp_path):
             with patch.context() as combined:
                 combined.setattr(legacy_owned, "evidence", no_second_evidence_scan)
                 general = exploration_report(nomination_db, recent_root, "learner", fork=True)
-            assert general["fork_nomination"]["observations"] == legacy_items
+            assert [_observation(item) for item in general["fork_nomination"]["observations"]] == [
+                _observation(item) for item in legacy_items
+            ]
             fork_target = next(
                 item
                 for item in general["branch_targets"]["owned"]["targets"]

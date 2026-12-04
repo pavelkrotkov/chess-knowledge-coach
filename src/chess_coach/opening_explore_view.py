@@ -14,32 +14,38 @@ def report(db, root, learner, *, fork=False, revision=False, deadline=None, rend
     revision = revision or fork == "revision"
     options = {"deadline": deadline} if deadline is not None else {}
     result = explore(db, learner, **options)
-    confirm = result["_budget"].check
     if fork in (True, "1", "revision") or revision:
-        checked_items = None
-        try:
-            result["branch_targets"], confirm, checked_items = targets(db, root, learner, result)
-        except (
-            sqlite3.Error,
-            OSError,
-            ValueError,
-            TypeError,
-            KeyError,
-            IndexError,
-            TimeoutError,
-            PreviewUnavailable,
-            PreviewDeadline,
-        ):
-            result["branch_targets"] = {"status": "withheld", "reason": "source_or_deadline"}
-        result["fork_nomination"] = nomination(
-            db, root, learner, result, shared=True, checked_items=checked_items
-        )
+        confirm = _fork_targets(db, root, learner, result)
         if revision:
             from .opening_revision_judgments import judgments
 
             result["revision_judgments"] = judgments(db, root, learner, result)
     else:
         enrich(db, root, learner, result)
+        return render(result) if render is not None else result
     output = render(result) if render is not None else result
     confirm()
     return output
+
+
+def _fork_targets(db, root, learner, result):
+    confirm = result["_budget"].check
+    checked_items = None
+    try:
+        result["branch_targets"], confirm, checked_items = targets(db, root, learner, result)
+    except (
+        sqlite3.Error,
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        TimeoutError,
+        PreviewUnavailable,
+        PreviewDeadline,
+    ):
+        result["branch_targets"] = {"status": "withheld", "reason": "source_or_deadline"}
+    result["fork_nomination"] = nomination(
+        db, root, learner, result, shared=True, checked_items=checked_items
+    )
+    return confirm

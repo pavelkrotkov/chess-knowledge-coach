@@ -1312,8 +1312,10 @@ def _branch_target_workflow(tmp_path, monkeypatch):
         )
         assert early_scope.kind == "early_parent_context" and len(early_scope.occurrences) == 2
         from chess_coach.opening_branch_targets import snapshot as target_snapshot
+        from chess_coach.opening_explore import TOTAL_SECONDS
+        from chess_coach.opening_explore_request import budget as explore_budget
 
-        early_budget = BrowserBudget(db)
+        early_budget = explore_budget(db, None, None, TOTAL_SECONDS)
         early_session = Session(
             db,
             root,
