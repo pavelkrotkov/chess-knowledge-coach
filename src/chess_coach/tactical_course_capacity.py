@@ -6,12 +6,12 @@ import shutil
 import subprocess
 import time
 
+from .recovery_capacity import PROJECT_LIMIT
 from .tactical_export_input import MAX_BYTES, load
 from .tactical_study_preview import preview
 
 PREFIX = "tactical-auto-"
 MAX_FILES = 8
-PROJECT_LIMIT = 10 * 1024**3
 RESERVE = 8 * 1024**2
 
 

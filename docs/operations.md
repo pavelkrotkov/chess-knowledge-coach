@@ -193,6 +193,14 @@ done
 Stopping the timer alone does not stop a running oneshot worker. Do not
 remove data.
 
+Scheduled worker, retry, recovery, and automatic course-export project
+allocation checks use an 11 GiB ceiling. Worker and retry reserve 256 MiB
+of working space and 64 MiB of operating space; course export retains its
+8 MiB reserve. Host free-space checks also apply. These checks do not reserve
+disk space or enforce a filesystem quota.
+A higher temporary ceiling for a named maintenance operation requires
+separate explicit authorization.
+
 Before an upgrade, stop and verify all five units as above, run `backup-db` to a new path under
 `.runtime/backups`, and `restore-db` that backup to a separate new path
 under `.runtime/data`; both require `--project-root "$PWD"`. The commands
