@@ -6092,7 +6092,11 @@ def _conditional_fit_workflow(
         parent = next(p for p in excluded["contexts"]["white"]["parents"] if not p["path"])
         assert parent["fit"]["reason"] == "fewer_than_two_admitted"
         assert parent["fit"]["choices"]["e2e3"] == "materially_worse"
+        assert parent["fit"]["choices"]["g1f3"] == "admitted"
+        assert parent["development"]["status"] == "withheld"
+        assert not parent["development"]["eligible"]
         assert "e2e3" in parent["development"]["rejected"]
+        assert {"move": "g1f3", "reason": "not_assessed"} in parent["development"]["unknown"]
         changed_course = ranked_client.get(
             "/repertoire/unfamiliar",
             query_string={"ranked": "1", "choice": choice},

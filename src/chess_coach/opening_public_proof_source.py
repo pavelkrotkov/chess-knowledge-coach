@@ -23,6 +23,10 @@ def binding(db, root, subject, game_id, position_id, alternative, deadline):
     check(deadline)
     _, database = location(db, root, subject)
     source, owned = selection(db, game_id, position_id, subject, alternative)
+    return _selected_binding(db, root, subject, game_id, deadline, database, source, owned)
+
+
+def _selected_binding(db, root, subject, game_id, deadline, database, source, owned):
     game = load_game(db.connection, game_id)
     color = "white" if owned["board"].turn else "black"
     ply = owned["position"]["ply"]

@@ -8,7 +8,7 @@ from .opening_context_development_partition import partition
 def assess(db, learner, color, games, group, budget, incomplete, owned_cache):
     eligibility = group["fit"]["choices"]
     if sum(value == "admitted" for value in eligibility.values()) < 2:
-        return {"status": "withheld", "reason": "fewer_than_two_admitted", "eligible": []}
+        return _insufficient(eligibility)
     try:
         candidates, sources, owned, scope = _targets(db, learner, color, group, budget, incomplete)
         result = partition(group["items"], eligibility, candidates, color, owned)
@@ -26,3 +26,17 @@ def assess(db, learner, color, games, group, budget, incomplete, owned_cache):
     except ERRORS:
         budget.check()
         return {"status": "withheld", "reason": "evidence_unavailable", "eligible": []}
+
+
+def _insufficient(eligibility):
+    return {
+        "status": "withheld",
+        "reason": "fewer_than_two_admitted",
+        "eligible": [],
+        "rejected": [move for move, reason in eligibility.items() if reason == "materially_worse"],
+        "unknown": [
+            {"move": move, "reason": "not_assessed" if reason == "admitted" else reason}
+            for move, reason in eligibility.items()
+            if reason != "materially_worse"
+        ],
+    }
