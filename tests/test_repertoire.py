@@ -6131,9 +6131,12 @@ def _unfamiliar_public_fork_workflow(tmp_path, monkeypatch):
     import chess_coach.opening_reference_source as reference_source
     from chess_coach import cli
     from chess_coach.fact_fingerprint import canonical, digest
-    from chess_coach.opening_context_choice import token
+    from chess_coach.opening_context_choice import select, token
+    from chess_coach.opening_context_fork_binding import key, legacy_key
+    from chess_coach.opening_context_fork_read import lookup
     from chess_coach.opening_context_inventory import inventory
     from chess_coach.opening_profile_index import INDEX_NAME, build
+    from chess_coach.opening_public_proof_files import ATTEMPTS, _path
     from chess_coach.opening_snapshot import import_snapshot
     from chess_coach.ops_opening_context_fork import main as prepare_cli
 
@@ -6227,6 +6230,16 @@ def _unfamiliar_public_fork_workflow(tmp_path, monkeypatch):
         )
         assert shown["public_fork"]["binding"] == identity
         assert shown["public_fork"]["coverage"] == coverage
+        mismatch = {
+            **item,
+            "source": {
+                **item["source"],
+                "profile": {**item["source"]["profile"], "license": "synthetic mismatch"},
+            },
+        }
+        assert key(mismatch["selection"]) == key(item["selection"])
+        assert lookup(root, "learner", item)["status"] == "prepared"
+        assert lookup(root, "learner", mismatch)["status"] == "stale"
         with redirect_stdout(io.StringIO()) as out:
             patch.setattr(
                 sys,
@@ -6282,6 +6295,21 @@ def _unfamiliar_public_fork_workflow(tmp_path, monkeypatch):
         changed = inventory(db, root, "learner")
         changed_parent = next(p for p in changed["contexts"]["white"]["parents"] if not p["path"])
         changed_item = next(x for x in changed_parent["items"] if x["uci"] == "e2e4")
-        assert changed_item["public_fork"]["status"] == "stale"
+        old_selection, new_selection = item["selection"], changed_item["selection"]
+        assert old_selection["sample_identity"] != new_selection["sample_identity"]
+        assert token(new_selection) != choice
+        assert key(old_selection) != key(new_selection)
+        with pytest.raises(ValueError, match="opening selection changed"):
+            select(changed, choice)
+        for binding in (key(new_selection), legacy_key(new_selection)):
+            for attempt in range(ATTEMPTS):
+                slot = _path(planning, binding, attempt)
+                assert not slot.exists() and not slot.is_symlink()
+        assert changed_item["public_fork"]["status"] == "unmeasured"
         assert hashlib.sha256(artifact.read_bytes()).hexdigest() == old_hash
+        retained = json.loads(artifact.read_text())
+        assert retained["binding"] == key(old_selection)
+        assert retained["payload"]["binding"] == identity
+        assert retained["payload"]["binding_sha256"] == payload["binding_sha256"]
+        assert retained["payload"]["coverage"] == coverage
     db.close()

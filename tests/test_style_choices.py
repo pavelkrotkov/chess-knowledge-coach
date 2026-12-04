@@ -6296,6 +6296,9 @@ def _opening_fit_route(monkeypatch, tmp_path):
                         long_decision = long_inspect(long_db, long_id, long_position, "learner")
                         long_budget = BrowserBudget(long_db)
                         long_budget.expires = min(long_budget.expires, time.monotonic() + 25)
+                        from contextlib import contextmanager
+
+                        import chess_coach.opening_measure_source as measure_source
                         import chess_coach.opening_public_proof_source as public_binding
                         import chess_coach.opening_recommendation_binding as recommendation_binding
                         from chess_coach.opening_queue_location import location as queue_location
@@ -6305,10 +6308,53 @@ def _opening_fit_route(monkeypatch, tmp_path):
                         original_queue_selection = long_binding.selection
                         original_public_selection = public_binding.selection
                         original_tail = recommendation_binding._selected_binding
+                        original_scope = long_budget.scope
+                        timings, timing_counts = [], {}
+                        timing_overflow = [0]
+
+                        def timing(stage, started, error):
+                            timing_counts[stage] = timing_counts.get(stage, 0) + 1
+                            if len(timings) >= 16:
+                                timing_overflow[0] += 1
+                                return
+                            timings.append(
+                                {
+                                    "stage": stage,
+                                    "elapsed_ms": round((time.monotonic() - started) * 1000, 3),
+                                    "error_class": error,
+                                }
+                            )
+
+                        def measured(stage, operation):
+                            def call(*args, **kwargs):
+                                started, error_class = time.monotonic(), None
+                                try:
+                                    return operation(*args, **kwargs)
+                                except BaseException as error:
+                                    error_class = type(error).__name__
+                                    raise
+                                finally:
+                                    timing(stage, started, error_class)
+
+                            return call
+
+                        @contextmanager
+                        def timed_scope(*args, **kwargs):
+                            started, error_class = time.monotonic(), None
+                            try:
+                                with original_scope(*args, **kwargs):
+                                    yield
+                            except BaseException as error:
+                                error_class = type(error).__name__
+                                raise
+                            finally:
+                                timing("scope", started, error_class)
+
+                        timed_queue = measured("queue", original_queue_selection)
 
                         def counted_queue(*args, **kwargs):
                             selections.append("queue")
-                            return original_queue_selection(*args, **kwargs)
+                            return timed_queue(*args, **kwargs)
 
                         def counted_public(*args, **kwargs):
                             selections.append("public")
@@ -6325,9 +6371,30 @@ def _opening_fit_route(monkeypatch, tmp_path):
                             counted.setattr(
                                 recommendation_binding, "_selected_binding", capture_binding
                             )
-                            watched = recommendation_inputs(
-                                long_db, recent_root, "learner", long_decision, long_budget
-                            )
+                            for stage in ("opening_source", "owned_source", "catalog"):
+                                counted.setattr(
+                                    measure_source,
+                                    stage,
+                                    measured(stage, getattr(measure_source, stage)),
+                                )
+                            counted.setattr(long_budget, "scope", timed_scope)
+                            try:
+                                watched = recommendation_inputs(
+                                    long_db, recent_root, "learner", long_decision, long_budget
+                                )
+                            except BaseException as error:
+                                error.add_note(
+                                    "opening-selection-timing "
+                                    + json.dumps(
+                                        {
+                                            "events": timings,
+                                            "counts": timing_counts,
+                                            "overflow": timing_overflow[0],
+                                        },
+                                        sort_keys=True,
+                                    )
+                                )
+                                raise
                         assert watched and len(watched) <= 200
                         assert selections == ["queue"] and len(actual_bindings) == 1
                         deadline = time.monotonic() + 25
