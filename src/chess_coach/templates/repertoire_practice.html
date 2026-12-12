@@ -26,7 +26,8 @@
     <h4 id="practice-reply">Choose a {{ exercise.turn }} reply</h4>
     <p>Spend the first four minutes on one legal reply. What did the last move change? What would your reply accomplish?</p>
     <label for="practice-move">Your move</label>
-    <input id="practice-move" type="text" autocomplete="off" spellcheck="false">
+    <input id="practice-move" type="text" autocomplete="off" spellcheck="false" aria-describedby="practice-move-hint">
+    <p id="practice-move-hint" class="repertoire-practice-note">Use chess notation or write the starting and ending squares.</p>
     <label for="practice-reason">Your reason</label>
     <textarea id="practice-reason" rows="3" autocomplete="off"></textarea>
     <details>
@@ -52,10 +53,11 @@
   <h3 id="practice-index">Practice examples</h3>
   <ol>
     {% for example in examples %}<li>
+      {% set label = (example.opening or 'Opening position') ~ ' · Played as ' ~ example.side %}
       {% if loop.index == selection %}
-      <span aria-current="true">{{ example.opening or 'Opening position' }} · Played as {{ example.side }}</span>
+      <span aria-current="true">{{ label }}</span>
       {% else %}
-      <a href="{{ url_for('repertoire_views.repertoire_practice', example=loop.index) }}">{{ example.opening or 'Opening position' }} · Played as {{ example.side }}</a>
+      <a href="{{ url_for('repertoire_views.repertoire_practice', example=loop.index) }}" aria-label="{{ label }} · Example {{ loop.index }}">{{ label }}</a>
       {% endif %}
     </li>{% endfor %}
   </ol>

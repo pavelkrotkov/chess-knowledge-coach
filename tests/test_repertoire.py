@@ -565,7 +565,7 @@ def _repertoire_graph_controls(db, tmp_path, source, monkeypatch):
         other.close()
 
 
-def _repertoire_practice_controls(db, tmp_path, monkeypatch):
+def _repertoire_practice_controls(db, tmp_path, monkeypatch, config):
     app = create_app(
         db_path=db.path,
         subject="learner",
@@ -605,6 +605,8 @@ def _repertoire_practice_controls(db, tmp_path, monkeypatch):
     assert 'aria-label="g3 white pawn"' in selected and "pawn g3" in selected
     assert "king e8" in selected and "king e1" in selected
     assert 'id="practice-move"' in selected and 'id="practice-reason"' in selected
+    assert 'aria-describedby="practice-move-hint"' in selected
+    assert "Use chess notation or write the starting and ending squares." in selected
     assert "checks, captures or threats" in selected and "your own king safe" in selected
     assert "Edit your move or reason" in selected
     for withheld in (
@@ -653,6 +655,16 @@ def _repertoire_practice_controls(db, tmp_path, monkeypatch):
         assert b"Practice is temporarily unavailable." in unavailable.data
         assert b"untrusted-canary" not in unavailable.data
 
+    missing = db.path.with_name("missing-practice.sqlite")
+    assert not missing.exists()
+    with monkeypatch.context() as failure:
+        failure.setitem(app.config, "DB_PATH", str(missing))
+        missing_response = client.get(route, **owner)
+    assert missing_response.status_code == 503
+    assert missing_response.headers["Cache-Control"] == "no-store"
+    assert missing_response.data == unavailable.data
+    assert not missing.exists()
+
     app.config["SUBJECT"] = "other"
     other = client.get(route, **owner)
     assert other.status_code == 200 and b"Private outside opening" in other.data
@@ -662,6 +674,18 @@ def _repertoire_practice_controls(db, tmp_path, monkeypatch):
     empty = client.get(route, **owner)
     assert empty.status_code == 200 and b"No current repertoire positions" in empty.data
     assert client.get(route + "?example=1", **owner).status_code == 404
+
+    app.config["SUBJECT"] = "learner"
+    imported = ingest_pgn(
+        db, game("Learner", "Another Opponent", "1. d4 d5 2. Nf3 Nf6 3. c4", second=4)
+    )
+    assert imported["games"] == 1
+    game_id = db.connection.execute("SELECT MAX(id) FROM games").fetchone()[0]
+    assert run_opening(db, game_id, game_input(db, game_id), config)["status"] == "complete"
+    repeated = client.get(route + "?example=4", **owner)
+    assert repeated.status_code == 200
+    assert '?example=1" aria-label="C line · Played as White · Example 1"' in repeated.text
+    assert '?example=3" aria-label="C line · Played as White · Example 3"' in repeated.text
 
 
 def _practice_canary(*_args):
@@ -696,7 +720,7 @@ def _repertoire_practice_privacy(tmp_path, monkeypatch):
         )
         for game_id in (1, 2, 3, 4, 5):
             assert run_opening(db, game_id, game_input(db, game_id), config)["status"] == "complete"
-        _repertoire_practice_controls(db, tmp_path, monkeypatch)
+        _repertoire_practice_controls(db, tmp_path, monkeypatch, config)
 
 
 def test_repertoire_transpositions_colors_refresh_and_privacy(
