@@ -1,4 +1,4 @@
-"""Atomically record a qualified owned-capture learning completion."""
+"""Atomically record a qualified unified learning completion."""
 
 import json
 from datetime import datetime
@@ -22,9 +22,10 @@ def _evidence(db, row, fact, outcome, observed, policy):
         """INSERT INTO evidence_mappings
         (position_id,skill,operation,outcome,confidence,source_facts_json,mapper_version,
          context_json,subject,observation_at,mapping_run_id,source_provenance)
-        VALUES(NULL,?,'execute',?,1.0,'[]',?,?,?, ?,NULL,'training_attempt')""",
+        VALUES(NULL,?,?,?,1.0,'[]',?,?,?, ?,NULL,'training_attempt')""",
         (
             policy.SKILL,
+            getattr(policy, "OPERATION", "execute"),
             outcome,
             policy.MAPPER,
             json.dumps(context, sort_keys=True),

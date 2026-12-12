@@ -36,6 +36,7 @@ def start(
     project_root=None,
     plan_cursor=None,
     plan_corpus=None,
+    expected_snapshot=None,
 ):
     from .curriculum_capture_due_scope import prepare as prepare_due
 
@@ -112,7 +113,15 @@ def start(
         row = session_row(db, attempt_id, subject)
         from .unified_training_enroll import enroll_if_requested
 
-        enroll_if_requested(db, row, training=training, item_id=item_id, created=not old, goal=goal)
+        enroll_if_requested(
+            db,
+            row,
+            training=training,
+            item_id=item_id,
+            created=not old,
+            goal=goal,
+            expected_snapshot=expected_snapshot,
+        )
         result = view(row)
         _opening_check(opening, db, project_root, subject)
         from .curriculum_capture_due_scope import finish as finish_due

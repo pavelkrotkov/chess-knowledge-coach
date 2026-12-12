@@ -12,7 +12,6 @@ from .mate_practice import list_candidates as mate
 from .objective_capture_list import candidates as capture
 from .objective_defense_list import candidates as defense
 from .objective_fork_avoidance_list import candidates as fork_avoidance
-from .objective_fork_defense_list import candidates as fork_defense
 from .objective_fork_list import candidates as fork
 from .objective_mate_list import candidates as mate_one
 from .objective_pawn_contract import VERSION as PAWN_OBJECTIVE_VERSION
@@ -22,6 +21,7 @@ from .objective_protection_list import candidates as protection
 from .objective_short_list import candidates as short_mate
 from .pawn_practice_list import list_candidates as pawn
 from .unified_own_game import list_candidates as material
+from .web_defense_schedule import library as fork_defense
 
 FAMILIES = {
     "material": ("Material practice", "own_game", material),

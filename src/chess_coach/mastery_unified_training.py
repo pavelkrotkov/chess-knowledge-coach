@@ -40,6 +40,13 @@ def _lineage(db, evidence, completion):
         from .mastery_unified_capture import lineage
 
         return lineage(db, evidence, completion, row)
+    from .unified_defense_schedule import is_source as defense_source
+
+    if defense_source(row):
+        from . import unified_defense_learning
+        from .mastery_unified_capture import lineage
+
+        return lineage(db, evidence, completion, row, policy=unified_defense_learning)
     from .unified_training_owned_fork import is_source as fork_source
 
     if fork_source(row):

@@ -61,5 +61,9 @@ def for_show(db, row, result):
         result["learning"] = learning
     if learning and learning["state"] == "completed":
         result["source_key"] = row["source_key"]
+        from .unified_defense_schedule import is_source, previous
+
+        if is_source(row):
+            learning["previous"] = previous(db, row, learning["item_id"])
     if learning and result.get("verification", {}).get("status") == "unresolved":
         learning["state"] = "unresolved"

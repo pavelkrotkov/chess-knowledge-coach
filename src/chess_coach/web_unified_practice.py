@@ -42,6 +42,7 @@ def begin():
             goal=request.form.get("goal") or None,
             training=request.form.get("training") == "1",
             item_id=training_item_id(),
+            expected_snapshot=request.form.get("snapshot"),
             window_offer=request.form.get("window_offer") or None,
             **opening_options(),
             **options,
