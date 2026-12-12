@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Five-minute repertoire drill — Chess coach{% endblock %}
+{% block content %}
+<div class="repertoire-practice">
+<h2>Five-minute repertoire drill</h2>
+{% if message %}
+<p>{{ message }} <a href="{{ url_for('repertoire_views.repertoire_practice') }}">Open practice</a></p>
+{% elif exercise %}
+<article aria-labelledby="practice-opening">
+<h3 id="practice-opening">{{ exercise.opening or 'Opening position' }}</h3>
+<dl class="repertoire-practice-facts">
+  <div><dt>Played as</dt><dd>{{ exercise.side }}</dd></div>
+  <div><dt>To move</dt><dd>{{ exercise.turn }}</dd></div>
+  <div><dt>Last move</dt><dd>{{ exercise.line[-1] }}</dd></div>
+</dl>
+<div class="repertoire-practice-layout">
+  <div>
+    {% set board = exercise.board %}
+    {% set board_label = "Recorded chess position, " ~ exercise.turn ~ " at the bottom and to move" %}
+    {% include "board.html" %}
+    <h4>Moves to this position</h4>
+    <p class="repertoire-practice-line">{% for move in exercise.line %}<span>{{ move }}</span>{% endfor %}</p>
+    <p class="repertoire-practice-note">Three dots mark Black’s move. For example, <strong>2...</strong> is Black’s second move.</p>
+  </div>
+  <section class="repertoire-practice-attempt" aria-labelledby="practice-reply">
+    <h4 id="practice-reply">Choose a {{ exercise.turn }} reply</h4>
+    <p>Spend the first four minutes on one legal reply. What did the last move change? What would your reply accomplish?</p>
+    <label for="practice-move">Your move</label>
+    <input id="practice-move" type="text" autocomplete="off" spellcheck="false" aria-describedby="practice-move-hint">
+    <p id="practice-move-hint" class="repertoire-practice-note">Use chess notation or write the starting and ending squares.</p>
+    <label for="practice-reason">Your reason</label>
+    <textarea id="practice-reason" rows="3" autocomplete="off"></textarea>
+    <details>
+      <summary>Final minute · Check and revise</summary>
+      <p>Picture the board after your reply.</p>
+      <ul>
+        <li>What checks, captures or threats could your opponent play?</li>
+        <li>Is your own king safe after the reply you’re considering?</li>
+      </ul>
+      <p>Edit your move or reason above if you change your mind.</p>
+    </details>
+  </section>
+</div>
+<section aria-labelledby="practice-pieces">
+<h4 id="practice-pieces">Pieces by side</h4>
+<dl class="repertoire-practice-pieces">
+  {% for side, pieces in exercise.pieces.items() %}<div><dt>{{ side|title }}</dt><dd>{{ pieces|join(', ') }}</dd></div>{% endfor %}
+</dl>
+</section>
+</article>
+{% if examples|length > 1 %}
+<nav class="repertoire-practice-index" aria-labelledby="practice-index">
+  <h3 id="practice-index">Practice examples</h3>
+  <ol>
+    {% for example in examples %}<li>
+      {% set label = (example.opening or 'Opening position') ~ ' · Played as ' ~ example.side %}
+      {% if loop.index == selection %}
+      <span aria-current="true">{{ label }}</span>
+      {% else %}
+      <a href="{{ url_for('repertoire_views.repertoire_practice', example=loop.index) }}" aria-label="{{ label }} · Example {{ loop.index }}">{{ label }}</a>
+      {% endif %}
+    </li>{% endfor %}
+  </ol>
+</nav>
+{% endif %}
+{% else %}
+<p>No current repertoire positions are available for practice.</p>
+{% endif %}
+<p><a href="{{ url_for('repertoire_views.repertoire') }}">Back to repertoire</a></p>
+</div>
+{% endblock %}

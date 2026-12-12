@@ -26,3 +26,23 @@ a:focus-visible,button:focus-visible,input:focus-visible{outline:3px solid #105a
 .recurrence-card details,.recurrence-diagnostics{margin:1rem 0}
 summary{cursor:pointer;font-weight:600}
 summary:focus-visible{outline:3px solid #105ab1;outline-offset:2px}
+
+.repertoire-practice article{border:1px solid #bac9bf;border-radius:.6rem;padding:clamp(.8rem,3vw,1.4rem)}
+.repertoire-practice article h3,.repertoire-practice h4{margin:0 0 .5rem}
+.repertoire-practice-facts,.repertoire-practice-line{display:flex;flex-wrap:wrap;gap:.5rem 1.2rem}
+.repertoire-practice dt{font-weight:650}
+.repertoire-practice dd{margin:0}
+.repertoire-practice-layout,.repertoire-practice-pieces{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,19rem),1fr));gap:1.2rem}
+.repertoire-practice .board{margin:0 0 1rem}
+.repertoire-practice .board td{width:min(2.45rem,9vw);height:min(2.45rem,9vw);font-size:min(1.85rem,6.5vw)}
+.repertoire-practice-line{gap:.35rem;margin:.5rem 0}
+.repertoire-practice-line span{background:#edf2ee;border-radius:.25rem;padding:.2rem .45rem;white-space:nowrap}
+.repertoire-practice-note{color:#405649;font-size:.9rem}
+.repertoire-practice-attempt{background:#f1f5ef;border-radius:.5rem;padding:1rem}
+.repertoire-practice-attempt label{display:block;font-weight:650;margin:.65rem 0 .2rem}
+.repertoire-practice-attempt input,.repertoire-practice-attempt textarea{box-sizing:border-box;width:100%;background:#fff;border:1px solid #688173;border-radius:.25rem;color:inherit;font:inherit;padding:.45rem}
+.repertoire-practice-attempt details{border-top:1px solid #bac9bf;margin-top:1rem;padding-top:.8rem}
+.repertoire-practice article > section,.repertoire-practice-index{margin-top:1.25rem}
+.repertoire-practice-pieces{margin:.5rem 0 0;font-size:.95rem}
+.repertoire-practice-index ol{padding-inline-start:1.6rem}
+.repertoire-practice-index [aria-current]{font-weight:650}
