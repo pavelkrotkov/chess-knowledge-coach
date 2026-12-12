@@ -1,0 +1,18 @@
+{% if item.more %}
+<p><a href="{{ url_for('unified_practice.check_defense', key=item.key, cursor=item.more) }}">Continue checking defense history</a></p>
+{% elif item.attempt %}
+<p><a href="{{ url_for('unified_practice.show_page', attempt=item.attempt) }}">{{ "Check pending defense" if item.pending else "Resume scheduled defense" }}</a></p>
+{% elif item.due %}<p>Next defense review: {{ item.due }}</p>
+{% elif item.snapshot %}
+<form method="post" action="{{ url_for('unified_practice.begin') }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="source_type" value="own-game">
+<input type="hidden" name="version" value="{{ config.FORK_DEFENSE_VERSION }}">
+<input type="hidden" name="key" value="{{ item.key }}">
+<input type="hidden" name="snapshot" value="{{ item.snapshot }}">
+<input type="hidden" name="training" value="1">
+{% if item.item_id %}<input type="hidden" name="item_id" value="{{ item.item_id }}">{% endif %}
+{% if item.cursor %}<input type="hidden" name="defense_cursor" value="{{ item.cursor }}">{% endif %}
+<button>Practice and schedule this fork defense</button>
+</form>
+{% endif %}

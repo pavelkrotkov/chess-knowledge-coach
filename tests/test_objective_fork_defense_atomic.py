@@ -1,6 +1,7 @@
 """Atomic revalidation and immutable event controls for owned fork defense."""
 
 import sqlite3
+from io import StringIO
 
 import pytest
 
@@ -11,9 +12,26 @@ from tests.test_fork_defense_pipeline import LEARNER
 from tests.test_objective_fork_defense import begin, fixture
 
 
-def test_duplicate_worker_call_keeps_one_immutable_result(tmp_path, monkeypatch):
-    db, evidence = fixture(tmp_path / "duplicate.sqlite", monkeypatch)
-    begin(db, evidence)
+def test_duplicate_worker_call_keeps_one_immutable_result(monkeypatch):
+    from chess_coach.unified_sessions import start
+    from chess_coach.unified_training_complete import complete
+    from tests.fork_defense_history import displaced, long_history, paged, reviewed_links, shared
+    from tests.fork_defense_listing import history_work, mixed_page, rehearsal_links
+    from tests.fork_defense_mastery import direct_replacement, source_replacement, source_review
+    from tests.fork_defense_schedule import controls, count, round_trip, setup, stale
+    from tests.test_objective_fork_defense import VERSION
+
+    monkeypatch.setattr("chess_coach.analysis_transaction.TemporaryFile", lambda **kw: StringIO())
+    db, evidence = fixture(":memory:", monkeypatch)
+    start(
+        db,
+        attempt_id="fork-defense",
+        subject=LEARNER,
+        source_type="own-game",
+        version=VERSION,
+        key=str(evidence),
+        training=True,
+    )
     original = submit(db, "fork-defense", LEARNER, event_id="answer", move="a1b1")
     assert process(db, LEARNER)["outcomes"] == {"correct": 1}
     assert process(db, LEARNER)["processed"] == 0
@@ -22,7 +40,37 @@ def test_duplicate_worker_call_keeps_one_immutable_result(tmp_path, monkeypatch)
         db.connection.execute("UPDATE objective_results SET result_json='{}'")
     db.connection.rollback()
     assert submit(db, "fork-defense", LEARNER, event_id="answer", move="a1b1") == original
+    assert complete(db, "fork-defense", LEARNER)["rating"] == "good"
+    assert count(db, "unified_training_completions") == count(db, "training_attempts") == 1
+    assert count(db, "evidence_mappings") == 2
     db.close()
+
+    for workflow in (
+        round_trip,
+        controls,
+        stale,
+        reviewed_links,
+        rehearsal_links,
+        mixed_page,
+        history_work,
+        long_history,
+        displaced,
+        paged,
+        shared,
+        source_review,
+        source_replacement,
+        direct_replacement,
+    ):
+        with monkeypatch.context() as patch:
+            try:
+                db, evidence = setup(patch)
+                try:
+                    workflow(db, evidence, patch)
+                finally:
+                    db.close()
+            except Exception as error:
+                error.add_note(f"Fork defense workflow {workflow.__name__}")
+                raise
 
 
 def test_concurrent_workers_publish_one_immutable_result(tmp_path, monkeypatch):

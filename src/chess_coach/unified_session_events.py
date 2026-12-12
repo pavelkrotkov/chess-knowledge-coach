@@ -25,7 +25,7 @@ def reveal(db, attempt_id, subject, *, event_id):
     return _event(db, attempt_id, subject, event_id, "hint", "reveal")
 
 
-def show(db, attempt_id, subject):
+def show(db, attempt_id, subject, *, previous_cursor=None):
     row = session_row(db, attempt_id, subject)
     if pawn_source(row):
         return _show_pawn(db, attempt_id, subject)
@@ -34,7 +34,7 @@ def show(db, attempt_id, subject):
     if row["source_type"] in {"corpus", "own-game", "public"}:
         from .unified_training_view import for_show
 
-        for_show(db, row, result)
+        for_show(db, row, result, previous_cursor=previous_cursor)
     return result
 
 

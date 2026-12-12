@@ -31,6 +31,7 @@ def fetch(
         return rows
     rows.extend(capture_rows(db, now, extra, values, limit, order))
     rows.extend(fork_rows(db, now, extra, values, limit, order))
+    rows.extend(fork_rows(db, now, extra, values, limit, order, defense=True))
     rows.extend(public_rows(db, now, extra, values, limit, order))
     rows.extend(promotion_rows(db, now, extra, values, limit, order))
     rows.extend(promotion_rows(db, now, extra, values, limit, order, forced=True))

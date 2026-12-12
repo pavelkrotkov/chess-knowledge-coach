@@ -18,6 +18,7 @@ from .plan_page import render as render_plan
 from .puzzle_snapshot_state import statuses
 from .web_board import board_rows
 from .web_db import database
+from .web_evidence_scope import page, require_visible
 from .web_library import render_library
 from .web_release import release_info
 
@@ -43,7 +44,8 @@ def evidence_list():
         rows = list_evidence(database(), after_id=after, limit=100)
     except ValueError:
         abort(400)
-    return render_template("evidence_list.html", rows=rows)
+    # Filter private defense evidence without changing the page cursor.
+    return page(rows)
 
 
 @views.get("/evidence/<int:evidence_id>")
@@ -51,6 +53,7 @@ def evidence_detail(evidence_id: int):
     from .related_fork_prevention_display import render_evidence
 
     try:
+        require_visible(database(), evidence_id)
         evidence = inspect_evidence(database(), evidence_id)
     except ValueError:
         abort(404)
@@ -69,6 +72,7 @@ def evidence_detail(evidence_id: int):
 @views.post("/evidence/<int:evidence_id>/review")
 def evidence_review(evidence_id: int):
     try:
+        require_visible(database(), evidence_id)
         review_evidence(
             database(),
             evidence_id,

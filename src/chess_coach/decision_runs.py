@@ -1,9 +1,14 @@
 """Find a position's cheap analysis without choosing partial deep runs."""
 
+from .decision_run_batch import known_cheap
+
 
 def cheap_run(db, game_id, position_id, run_id):
-    query = """SELECT r.* FROM analysis_runs_read r WHERE r.game_id=?
-        AND NOT EXISTS (SELECT 1 FROM deep_analysis_attempts a WHERE a.analysis_run_id=r.id)"""
+    query = "SELECT r.* FROM analysis_runs_read r WHERE r.game_id=?"
+    if not known_cheap(db, run_id):
+        query += (
+            " AND NOT EXISTS (SELECT 1 FROM deep_analysis_attempts a WHERE a.analysis_run_id=r.id)"
+        )
     if run_id is not None:
         row = db.connection.execute(query + " AND r.id=?", (game_id, run_id)).fetchone()
         if row is None:

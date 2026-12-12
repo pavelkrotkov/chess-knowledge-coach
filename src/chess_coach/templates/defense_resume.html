@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block content %}
+<h2>Unfinished fork defenses</h2>
+{% for entry in attempts %}
+<p><a href="{{ url_for('unified_practice.show_page', attempt=entry.attempt_id) }}">{{ "Resume scheduled defense" if entry.status == "active" else "Check pending defense" }}</a> · Started {{ entry.started_at }}</p>
+{% else %}<p>No unfinished defenses on this page.</p>{% endfor %}
+{% if more %}<p><a href="{{ url_for('unified_practice.resume_defenses', after=more) }}">Check older attempts</a></p>{% endif %}
+<p><a href="{{ url_for('views.library', family='fork-defense') }}">Back to fork defenses</a></p>
+{% endblock %}

@@ -51,7 +51,7 @@ def lineage(db, evidence, completion, row, *, policy=default_policy):
         normalize_identity(row["subject"]),
         item["item_id"],
         policy.SKILL,
-        "execute",
+        getattr(policy, "OPERATION", "execute"),
         "good" if expected == "success" else "again",
         context,
     )
