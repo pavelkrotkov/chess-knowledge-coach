@@ -563,7 +563,110 @@ def _repertoire_graph_controls(db, tmp_path, source, monkeypatch):
         other.close()
 
 
-def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypatch):
+def _repertoire_practice_controls(db, tmp_path, monkeypatch):
+    app = create_app(
+        db_path=db.path,
+        subject="learner",
+        actor="learner",
+        corpus="fixture",
+        login="fixture@example.test",
+        origin="https://coach.invalid",
+        project_root=tmp_path,
+    )
+    client = app.test_client()
+    route = "/repertoire/practice"
+    owner = {
+        "base_url": "https://coach.invalid",
+        "headers": {"Tailscale-User-Login": "fixture@example.test"},
+    }
+    version = db.connection.execute("PRAGMA data_version").fetchone()[0]
+
+    for headers in ({}, {"Tailscale-User-Login": "other@example.test"}):
+        forbidden = client.get(route + "?example=3", base_url=owner["base_url"], headers=headers)
+        assert forbidden.status_code == 403
+        assert forbidden.headers["Cache-Control"] == "no-store"
+        assert b"Practice examples" not in forbidden.data
+
+    assert b'href="/repertoire/practice"' in client.get("/repertoire", **owner).data
+    response = client.get(route, **owner)
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    selected, index = response.text.split('<nav class="repertoire-practice-index"')
+    assert "A10" not in index
+    assert "G line · Played as White" in index
+    assert "C line · Played as White" in index and "Test · Played as Black" in index
+    assert "Private outside opening" not in response.text
+    assert "2... d5" in selected and "3. g3" in selected and "3. c4" not in response.text
+    assert "<dt>Last move</dt><dd>3. g3</dd>" in selected
+    assert "<dt>Played as</dt><dd>White</dd>" in selected
+    assert "<dt>To move</dt><dd>Black</dd>" in selected
+    assert 'aria-label="Recorded chess position, Black at the bottom and to move"' in selected
+    assert 'aria-label="g3 white pawn"' in selected and "pawn g3" in selected
+    assert "king e8" in selected and "king e1" in selected
+    assert 'id="practice-move"' in selected and 'id="practice-reason"' in selected
+    assert "checks, captures or threats" in selected and "your own king safe" in selected
+    assert "Edit your move or reason" in selected
+    for withheld in (
+        "/repertoire/games/",
+        "1-0",
+        "0-1",
+        "1600",
+        "1500",
+        "<form",
+        "evidence_detail",
+    ):
+        assert withheld not in response.text
+    assert "1. Nf3" not in index and "3. g3" not in index
+
+    black = client.get(route + "?example=3", **owner)
+    assert black.status_code == 200
+    assert "<dt>Played as</dt><dd>Black</dd>" in black.text
+    assert "<dt>To move</dt><dd>White</dd>" in black.text
+    assert "<dt>Last move</dt><dd>2... Nf6</dd>" in black.text
+    assert "3. g3" not in black.text and "3. c4" not in black.text
+
+    failures = [
+        client.get(route + query, **owner)
+        for query in (
+            "?example=",
+            "?example=4",
+            "?example=1&example=2",
+            "?example=untrusted-canary",
+        )
+    ]
+    assert all(failure.status_code == 404 for failure in failures)
+    assert all(failure.headers["Cache-Control"] == "no-store" for failure in failures)
+    assert all(failure.data == failures[0].data for failure in failures)
+    assert b"This example is unavailable." in failures[0].data
+    assert (
+        b"untrusted-canary" not in failures[0].data and b"Practice examples" not in failures[0].data
+    )
+    assert db.connection.execute("PRAGMA data_version").fetchone()[0] == version
+
+    with monkeypatch.context() as failure:
+        failure.setattr(
+            "chess_coach.web_repertoire_practice_data.repertoire_report", _practice_canary
+        )
+        unavailable = client.get(route, **owner)
+        assert unavailable.status_code == 503 and unavailable.headers["Cache-Control"] == "no-store"
+        assert b"Practice is temporarily unavailable." in unavailable.data
+        assert b"untrusted-canary" not in unavailable.data
+
+    app.config["SUBJECT"] = "other"
+    other = client.get(route, **owner)
+    assert other.status_code == 200 and b"Private outside opening" in other.data
+    assert b"G line" not in other.data and b"C line" not in other.data
+
+    app.config["SUBJECT"] = "missing-learner"
+    empty = client.get(route, **owner)
+    assert empty.status_code == 200 and b"No current repertoire positions" in empty.data
+    assert client.get(route + "?example=1", **owner).status_code == 404
+
+
+def _practice_canary(*_args):
+    raise ValueError("untrusted-canary")
+
+
+def _repertoire_fixture(tmp_path):
     data_dir = tmp_path / ".runtime" / "data"
     data_dir.mkdir(parents=True, mode=0o700)
     planning_dir = tmp_path / ".runtime" / "planning"
@@ -575,7 +678,7 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypa
         game("Learner", "Opponent", "1. d4 d5 2. Nf3 Nf6 3. c4", second=3),
         game("Learner", "Opponent", "1. Nf3 Nf6 2. d4 d5 3. g3", "0-1", second=3),
         game("Opponent", "Learner", "1. d4 d5 2. Nf3 Nf6", second=2),
-        game("Other", "Opponent", "1. d4 d5 2. Nf3 Nf6", second=6),
+        game("Other", "Opponent", "1. c3 h5", second=6),
         game("Learner", "Opponent", "1. e4 e5", "*", second=1),
         game("Learner", "Opponent", "1. c4 e5"),
         game("Learner", "Opponent", "1. Nf3 d5", second=70),
@@ -583,7 +686,7 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypa
         ingest_pgn(db, text)
     source = tmp_path / "opening.tsv"
     source.write_text(
-        "eco\tname\tmoves\nD00\tTest\td4 d5 Nf3 Nf6\nA04\tAlternate\tNf3 Nf6 d4 d5\nD20\tOther\td4 Nf6 c4\nD30\tC line\td4 d5 Nf3 Nf6 c4\nA10\tG line\tNf3 Nf6 d4 d5 g3\nD31\tE line\td4 d5 Nf3 Nf6 e3\nD32\tFollow A\td4 d5 Nf3 Nf6 c4 e6 Nc3\nD33\tFollow B\tNf3 Nf6 d4 d5 c4 e6 e3\n"
+        "eco\tname\tmoves\nD00\tTest\td4 d5 Nf3 Nf6\nA04\tAlternate\tNf3 Nf6 d4 d5\nD20\tOther\td4 Nf6 c4\nD30\tC line\td4 d5 Nf3 Nf6 c4\nA10\tG line\tNf3 Nf6 d4 d5 g3\nD31\tE line\td4 d5 Nf3 Nf6 e3\nD32\tFollow A\td4 d5 Nf3 Nf6 c4 e6 Nc3\nD33\tFollow B\tNf3 Nf6 d4 d5 c4 e6 e3\nA00\tPrivate outside opening\tc3 h5\n"
     )
     import_openings(db, source, version="test", source_url="cc0://test")
     config = PipelineConfig(
@@ -594,6 +697,15 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypa
     )
     for game_id in (1, 2, 3, 5):
         assert run_opening(db, game_id, game_input(db, game_id), config)["status"] == "complete"
+    assert run_opening(db, 4, game_input(db, 4), config)["status"] == "complete"
+    return db, source, config, planning_dir
+
+
+def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypatch):
+    db, source, config, planning_dir = _repertoire_fixture(tmp_path)
+    path = db.path
+    data_dir = path.parent
+    _repertoire_practice_controls(db, tmp_path, monkeypatch)
     db.connection.execute("UPDATE style_game_times SET status='stale' WHERE game_id=4")
     report = repertoire_report(db, "learner")
     assert [g["id"] for g in report["games"]] == [2, 1, 3, 5]

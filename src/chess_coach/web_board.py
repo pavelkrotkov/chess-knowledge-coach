@@ -33,3 +33,12 @@ def _square(board: chess.Board, file: int, rank: int) -> dict:
         else "empty",
         "color": "light" if (file + rank) % 2 else "dark",
     }
+
+
+def pieces_by_side(grid):
+    pieces: dict[str, list[str]] = {"white": [], "black": []}
+    for square in (square for row in grid for square in row):
+        if square["piece"]:
+            side, name = square["description"].split(" ", 1)
+            pieces[side].append(f"{name} {square['name']}")
+    return pieces

@@ -15,6 +15,7 @@ from .tactical_course_deadline import PreviewDeadline
 from .web_board import board_rows
 from .web_db import database
 from .web_opening_study import submit as submit_unfamiliar_study
+from .web_repertoire_practice import show as show_practice
 from .web_unfamiliar_course import show as show_unfamiliar_course
 from .web_unfamiliar_measure import show as show_unfamiliar
 
@@ -28,6 +29,11 @@ def repertoire():
     except ValueError:
         report = None
     return render_template("repertoire.html", report=report)
+
+
+@repertoire_views.get("/repertoire/practice")
+def repertoire_practice():
+    return show_practice()
 
 
 @repertoire_views.get("/repertoire/explore")
