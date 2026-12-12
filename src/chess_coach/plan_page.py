@@ -1,4 +1,4 @@
-"""Render the daily schedule and one optional recurring practice action."""
+"""Render the daily schedule and the separately requested promotion practice."""
 
 import sqlite3
 
@@ -6,14 +6,12 @@ from flask import current_app, render_template, request
 
 from .opening_context_launch_input import before as selected_context
 from .opening_context_launch_page import attach as attach_context
-from .plan_page_focus import focus as next_focus
-from .plan_page_options import minutes, priority, validate_advisory
+from .plan_page_options import minutes, validate_advisory
 from .plan_promotion import recommendation as promotion_recommendation
 from .renewal_diagnostics import refusal
 from .tactical_course_budget import PreviewUnavailable
 from .tactical_course_deadline import PreviewDeadline
 from .web_db import database
-from .web_protection_plan import current_focus
 
 
 def render(daily_plan):
@@ -57,16 +55,9 @@ def render(daily_plan):
             )
         return render_template("plan.html", error=message, plan=None), 400
     validate_advisory(db, result)
-    focus = promotion = generation = None
-    if not request.args.get("cursor") and "window" not in result:
-        focus, generation = next_focus(db, result, current_focus)
-        promotion = promotion_recommendation(db, current_app.config["SUBJECT"])
-    promotion_first = priority(db, promotion, focus, generation)
-    return render_template(
-        "plan.html",
-        plan=result,
-        error=None,
-        focus=focus,
-        promotion=promotion,
-        promotion_priority=promotion_first,
-    )
+    return render_template("plan.html", plan=result, error=None)
+
+
+def render_promotion():
+    promotion = promotion_recommendation(database(), current_app.config["SUBJECT"])
+    return render_template("plan_promotion.html", promotion=promotion)
