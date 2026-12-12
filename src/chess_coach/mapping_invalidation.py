@@ -2,7 +2,6 @@
 
 from .db import Database
 from .evidence_review_effects import uses_defense
-from .evidence_review_state import evidence_row
 from .fork_defense_contract import MAPPER
 
 
@@ -33,12 +32,26 @@ def _invalidate_mastery(db: Database, run_id: int, defense: bool) -> None:
     keys = {
         (row["subject"], row["skill"], row["operation"])
         for row in rows
-        if row["human_validated"] or uses_defense(db, evidence_row(db, row["id"]))
+        if row["human_validated"] or uses_defense(db, _identity_row(db, row["id"]))
     }
     db.connection.executemany(
         "UPDATE mastery_states SET is_stale=1 WHERE subject=? AND skill=? AND operation=?",
         keys,
     )
+
+
+def _identity_row(db, evidence_id):
+    # Direct evidence and legacy databases never need a review lookup.
+    return db.connection.execute(
+        """SELECT e.id,e.subject,e.position_id,e.skill,e.operation,e.outcome,
+        e.mapper_version,e.mapping_run_id,e.human_validated,
+        r.producer AS mapping_producer,r.status AS run_status,
+        (SELECT decision FROM evidence_review_events WHERE evidence_id=e.id
+         ORDER BY id DESC LIMIT 1) AS review_decision
+        FROM evidence_mappings e JOIN mapping_runs r ON r.id=e.mapping_run_id
+        WHERE e.id=?""",
+        (evidence_id,),
+    ).fetchone()
 
 
 def supersede_detector_mappings(db: Database, detector_run_id: int) -> None:

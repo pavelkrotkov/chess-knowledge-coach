@@ -21,7 +21,7 @@ def append_run(
     compact=False,
 ) -> dict:
     prior = db.connection.execute(
-        """SELECT * FROM mapping_runs WHERE producer = ? AND position_id = ?
+        """SELECT id,status FROM mapping_runs WHERE producer = ? AND position_id = ?
         AND subject = ? AND operation = ? AND scope_key = ? ORDER BY id DESC LIMIT 1""",
         scope,
     ).fetchone()

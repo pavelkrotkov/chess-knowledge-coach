@@ -9,7 +9,7 @@ def previous_run(
     connection: sqlite3.Connection, producer: str, position_id: int
 ) -> sqlite3.Row | None:
     return connection.execute(
-        "SELECT * FROM detector_runs WHERE producer = ? AND position_id = ? AND status = 'active'",
+        "SELECT id FROM detector_runs WHERE producer = ? AND position_id = ? AND status = 'active'",
         (producer, position_id),
     ).fetchone()
 

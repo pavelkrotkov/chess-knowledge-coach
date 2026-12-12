@@ -1,6 +1,7 @@
 """Review the game source behind a cached, deduplicated prevention score."""
 
-from contextlib import closing
+import sqlite3
+from contextlib import closing, contextmanager
 from datetime import timedelta
 
 import pytest
@@ -201,6 +202,44 @@ def event_counts(db):
     return count(db, "mastery_events"), count(db, "evidence_review_events")
 
 
+@contextmanager
+def narrow_reads(db):
+    # Fail even if a small fixture happens to keep allocations low.
+    forbidden = {
+        "evidence_mappings": {"context_json", "source_facts_json", "source_provenance"},
+        "evidence_review_events": {"actor", "rationale", "reviewed_at"},
+        "mapping_runs": {"input_json"},
+        "detector_runs": {"input_json"},
+        "detector_facts": {"payload_json"},
+    }
+
+    def guard(action, table, column, *_):
+        if action == sqlite3.SQLITE_READ and column in forbidden.get(table, ()):
+            return sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK
+
+    db.connection.set_authorizer(guard)
+    try:
+        yield
+    finally:
+        db.connection.set_authorizer(None)
+
+
+def remap(db, position):
+    with mapping_transaction(db):
+        return record_mapping_run_in_transaction(
+            db,
+            position_id=position,
+            producer=MAPPER,
+            mapper_version="fresh",
+            subject=LEARNER,
+            operation="prevent",
+            scope_key=SCOPE,
+            input_data={"analysis": "replacement"},
+            mappings=[],
+        )
+
+
 def check_mapping_replacement(db, evidence, patch):
     # Replace only the mapping, including when exact event support is out of budget.
     for limit in (None, "LOOKUP_WINDOW", "SUPPORT_LIMIT"):
@@ -211,17 +250,7 @@ def check_mapping_replacement(db, evidence, patch):
         ):
             if limit:
                 bounded.setattr(evidence_review_effects, limit, 0)
-            record_mapping_run_in_transaction(
-                db,
-                position_id=1,
-                producer=MAPPER,
-                mapper_version="fresh",
-                subject=LEARNER,
-                operation="prevent",
-                scope_key=SCOPE,
-                input_data={"analysis": "replacement"},
-                mappings=[],
-            )
+            remap(db, 1)
             assert lineage(db, evidence) == (0, "superseded", 0, "active")
             assert stale_keys(db) == {(LEARNER, "fork", "prevent")}
             raise RuntimeError("rollback mapping")
@@ -249,7 +278,8 @@ def source_replacement(db, evidence, patch):
                 replace_facts(db)
         assert lineage(reader, evidence) == active and not stale_keys(reader)
         assert event_counts(reader) == events
-        result = replace_facts(db)
+        with narrow_reads(db):
+            result = replace_facts(db)
         assert result["fact_ids"] == [] and not result["replayed"]
         assert lineage(reader, evidence) == retired
         assert stale_keys(reader) == affected
@@ -261,4 +291,43 @@ def source_replacement(db, evidence, patch):
     assert after["exclusions"]["invalid_training_lineage"] == 2
     assert after["supporting_evidence_ids"] == [mirrored, third]
     assert after["context_count"] == 2 and after["mastery"] is None
+    assert score(db, "execute")["supporting_evidence_ids"] == [executed]
+
+
+def direct_replacement(db, evidence, patch):
+    mirrored, third, executed = cached_score(db, evidence, patch)
+    duplicate = another(db, 6)
+    with patch.context() as earlier:
+        earlier.setattr(Clock, "at", Clock.at - timedelta(minutes=20))
+        review(db, grade(db, duplicate, "duplicate"))
+    before = score(db)
+    assert before["exclusions"]["duplicate_context"] == 2
+    assert not db.connection.execute(
+        "SELECT 1 FROM evidence_review_events WHERE evidence_id IN (?,?)", (evidence, duplicate)
+    ).fetchone()
+    position = db.connection.execute(
+        "SELECT position_id FROM evidence_mappings WHERE id=?", (duplicate,)
+    ).fetchone()[0]
+    with narrow_reads(db):
+        remap(db, position)
+    assert lineage(db, duplicate) == (0, "superseded", 0, "active")
+    assert not stale_keys(db)
+    assert score(db)["supporting_evidence_ids"] == before["supporting_evidence_ids"]
+    events = event_counts(db)
+    with closing(Database(db.path)) as reader:
+        check_mapping_replacement(db, evidence, patch)
+        assert lineage(reader, evidence) == (0, "active", 1, "active")
+        assert not stale_keys(reader)
+        with narrow_reads(db):
+            result = remap(db, 1)
+        assert result["evidence_ids"] == [] and not result["replayed"]
+        assert lineage(reader, evidence) == (0, "superseded", 0, "active")
+        assert stale_keys(reader) == {(LEARNER, "fork", "prevent")}
+        changes = db.connection.total_changes
+        assert remap(db, 1) == {**result, "replayed": True}
+        assert db.connection.total_changes == changes and event_counts(reader) == events
+    after = score(db)
+    assert after["exclusions"]["invalid_training_lineage"] == 3
+    assert after["supporting_evidence_ids"] == [mirrored, third]
+    assert after["mastery"] is None
     assert score(db, "execute")["supporting_evidence_ids"] == [executed]

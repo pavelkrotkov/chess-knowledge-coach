@@ -28,10 +28,10 @@ def uses_defense(db: Database, row: Row) -> bool:
     # sources cannot supply it.
     if db.compat32 or row["mapping_producer"] != MAPPER:
         return False
-    from .evidence_review_state import _summary
+    from .evidence_review_state import review_identity
     from .related_fork_prevention_policy import identity_matches
 
-    if not identity_matches(db, _summary(row), row["subject"]):
+    if not identity_matches(db, review_identity(row), row["subject"]):
         return False
     state = db.connection.execute(
         """SELECT id FROM mastery_states WHERE subject=? AND skill='fork'
