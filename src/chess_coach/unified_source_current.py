@@ -49,6 +49,12 @@ def _needs_current(row):
 
 
 def _snapshot(db, row):
+    from .fork_repeat_source import shared_snapshot
+
+    return shared_snapshot(db, row, _resolve_snapshot)
+
+
+def _resolve_snapshot(db, row):
     if public_mate(row):
         # The immutable exact snapshot was proved at admission; GET only rebinds it.
         from .unified_sources import _public

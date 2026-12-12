@@ -34,12 +34,34 @@ def finish(counts):
     return counts
 
 
+def fully_checked(turn):
+    # A completed scan can still have unresolved or truncated root evidence.
+    roots = turn["roots"]
+    if turn["reason"] is not None or turn["unsearched"] != 0:
+        return False
+    if not len(roots) == turn["attempted"] == turn["total"]:
+        return False
+    return _resolved(turn, roots)
+
+
+def _resolved(turn, roots):
+    if any(state not in {"outside", "proved"} for _, _, state in roots):
+        return False
+    proved = {move for move, _, state in roots if state == "proved"}
+    if not proved:
+        return turn["outcome"] == "no_candidate"
+    return turn["outcome"] == ("played" if turn["played"] in proved else "awaiting")
+
+
 def sample(games):
     result = empty(sum(item["eligible"] for item in games))
     result["games"] = len(games)
     result["newest"] = games[0]["date"] if games else None
     result["oldest"] = games[-1]["date"] if games else None
+    result["fully_checked"] = 0
     for game in games:
+        turns = (game.get("root_details") or {}).get("turns", ())
+        result["fully_checked"] += sum(map(fully_checked, turns))
         for position, outcome, reason in game["results"]:
             add(result, position, outcome, reason)
     return finish(result)

@@ -8,6 +8,7 @@ def _opportunity(sample, position, row):
     if status == "retry":
         status = "pending"
     sample[status] += 1
+    sample["decisions"][position] = status
     if row and row[3]:
         sample["configs"].add(row[3])
     if status == "miss" and len(sample["examples"]) < 20:
@@ -41,6 +42,7 @@ def _sample(games, rows):
         "timeouts": 0,
         "scanned": 0,
         "examples": [],
+        "decisions": {},
     }
     # Every opportunity remains in the denominator until its comparison resolves.
     for game in games:
