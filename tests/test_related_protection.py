@@ -1159,75 +1159,42 @@ def test_successful_protection_transfer_workflow(tmp_path, monkeypatch, capsys):
                     "next_cursor": None,
                 }
                 patch.setattr("chess_coach.web_views.daily_plan", lambda *_, plan=plan, **_k: plan)
-                patch.setattr("chess_coach.plan_page.promotion_recommendation", lambda *_: None)
-                daily = client.get("/plan", base_url="https://coach.invalid", headers=headers)
-                assert (
-                    daily.data.index(b"Due review")
-                    < daily.data.index(b"Next focus: protect a piece")
-                    < daily.data.index(b"New puzzle")
-                )
-                assert b"Replay the prepared defensive line" in daily.data
-                assert b"prepared replay is provisional" in daily.data
-                assert b"independent candidate games" in daily.data
-                assert f'name="key" value="{source["key"]}"'.encode() in daily.data
 
-                def plan_data(path="/plan", client=client, headers=headers):
-                    return client.get(path, base_url="https://coach.invalid", headers=headers).data
+                def forbidden_focus(*_args, **_kwargs):
+                    pytest.fail("The daily plan resolved recurring practice")
 
-                ready_promotion = {
-                    "status": "ready",
-                    "version": "fixture",
-                    "key": "white",
-                    "color": "white",
-                    "objective": "promote_now",
-                }
-                with patch.context() as promotion_check:
-                    promotion_check.setattr(
-                        "chess_coach.plan_page.promotion_recommendation",
-                        lambda *_, ready_promotion=ready_promotion: ready_promotion,
-                    )
-                    prioritized = plan_data()
-                    assert (
-                        prioritized.index(b"Due review")
-                        < prioritized.index(b"Next focus: promotion practice")
-                        < prioritized.index(b"Available recurring practice: protect a piece")
-                        < prioritized.index(b"New puzzle")
-                    )
-                    assert prioritized.count(b"Start promotion practice") == 1
-                    explanation = prioritized.split(b"Next focus: promotion practice", 1)[1].split(
-                        b"</section>", 1
-                    )[0]
-                    assert f'href="/evidence/{evidence}"'.encode() in explanation
-                    assert f'href="/evidence/{source["evidence_id"]}"'.encode() not in explanation
-                    for status in ("pending", "unknown", "incorrect"):
-                        with promotion_check.context() as unresolved:
-                            unresolved.setattr(
-                                plan_web,
-                                "protection_history",
-                                lambda *_, status=status: {"status": status, "target": "d4"},
-                            )
-                            assert b"Next focus: promotion practice" not in plan_data()
-                    plan["scan"]["due_incomplete"] = True
-                    assert b"Next focus: promotion practice" not in plan_data()
-                    plan["scan"]["due_incomplete"] = False
-                    assert b"Next focus: promotion practice" not in plan_data("/plan?cursor=next")
-                    with promotion_check.context() as unavailable:
-                        unavailable.setattr(
-                            "chess_coach.plan_page.promotion_recommendation",
-                            lambda *_: {"status": "complete"},
-                        )
-                        assert b"Next focus: promotion practice" not in plan_data()
+                with patch.context() as default:
+                    default.setattr(plan_web, "report", forbidden_focus)
+                    daily = client.get("/plan", base_url="https://coach.invalid", headers=headers)
+                    assert daily.status_code == 200
+                    assert daily.data.index(b"Due review") < daily.data.index(b"New puzzle")
+                    assert b'name="puzzle_id" value="due"' in daily.data
+                    assert b'href="/plan/next-focus"' in daily.data
+                    assert b"Replay the prepared defensive line" not in daily.data
 
-                assert (
-                    f"/evidence/{source['evidence_id']}/related-protections".encode() in daily.data
-                )
-                assert f'href="/evidence/{evidence}"'.encode() in daily.data
-                assert b"separate from this selected rehearsal" in daily.data
-                assert b"Matched protection assessment progress" in daily.data
-                assert b"Protection choices in your games" in daily.data
-                assert b"Find a harder unfamiliar protection assessment" not in daily.data
+                def focus_data(client=client, headers=headers):
+                    return client.get(
+                        "/plan/next-focus", base_url="https://coach.invalid", headers=headers
+                    ).data
+
+                focus = focus_data()
+                assert b"Next focus: protect a piece" in focus
+                assert b"Replay the prepared defensive line" in focus
+                assert b"prepared replay is provisional" in focus
+                assert b"independent candidate games" in focus
+                assert f'name="key" value="{source["key"]}"'.encode() in focus
+                assert f'href="/evidence/{evidence}"'.encode() in focus
+                assert b"Find a harder unfamiliar protection assessment" not in focus
                 source_url = f"/evidence/{source['evidence_id']}/related-protections"
-                assert (source_url + "?from_plan=1").encode() in daily.data
+                suggestion = focus.split(b"Before repeating this focus", 1)
+                assert f'href="/evidence/{evidence}"'.encode() in suggestion[0]
+                assert b'href="/plan/promotion"' in suggestion[1]
+                (optional,) = re.findall(
+                    rb'<a href="([^"]+)">Find unfamiliar practice for the selected protection source',
+                    focus,
+                )
+                optional_url = optional.decode()
+                assert optional_url == source_url + "?from_plan=1"
                 with patch.context() as unavailable:
 
                     def unknown_history(*_args, **_kwargs):
@@ -1237,7 +1204,7 @@ def test_successful_protection_transfer_workflow(tmp_path, monkeypatch, capsys):
                         "chess_coach.web_related_protection.preview", unknown_history
                     )
                     check = client.get(
-                        source_url + "?from_plan=1",
+                        optional_url,
                         base_url="https://coach.invalid",
                         headers=headers,
                     )
@@ -1251,17 +1218,12 @@ def test_successful_protection_transfer_workflow(tmp_path, monkeypatch, capsys):
                     )
                     assert (
                         client.get(
-                            source_url + "?from_plan=1&cursor=bad",
+                            optional_url + "&cursor=bad",
                             base_url="https://coach.invalid",
                             headers=headers,
                         ).status_code
                         == 400
                     )
-                plan["scan"]["due_incomplete"] = True
-                assert b"Next focus: protect a piece" not in plan_data()
-                plan["scan"]["due_incomplete"] = False
-                assert b"Next focus: protect a piece" not in plan_data("/plan?cursor=next")
-
                 capture = {
                     "source": {
                         "games": 1,
@@ -1307,7 +1269,8 @@ def test_successful_protection_transfer_workflow(tmp_path, monkeypatch, capsys):
 
                 patch.setattr(plan_web, "fork_recommendation", optional_fork)
                 fast = client.get("/plan", base_url="https://coach.invalid", headers=headers)
-                assert b"Capture practice" in fast.data and not fork_calls
+                assert fast.status_code == 200 and not fork_calls
+                assert b'href="/plan/next-focus"' in fast.data
                 full = client.get(
                     "/plan/next-focus", base_url="https://coach.invalid", headers=headers
                 )
@@ -1326,33 +1289,25 @@ def test_successful_protection_transfer_workflow(tmp_path, monkeypatch, capsys):
                 patch.setattr(
                     plan_web, "protection_history", lambda *_, same_result=same_result: same_result
                 )
-                exact_daily = plan_data()
+                exact_focus = focus_data()
                 exact_path = f"/evidence/{source['evidence_id']}/related-protections?followup={assessment_attempt}"
-                assert exact_path.encode() in exact_daily
-                assert (exact_path + "&amp;harder=1").encode() in exact_daily
+                assert exact_path.encode() in exact_focus
+                assert (exact_path + "&amp;harder=1").encode() in exact_focus
                 same_result.update(status="incorrect", target="d4")
-                missed_daily = plan_data()
-                assert (
-                    b"verified miss" in missed_daily
-                    and b"threatened piece was on d4" in missed_daily
-                )
-                assert exact_path.encode() not in missed_daily
+                missed_focus = focus_data()
+                assert b"the threatened piece was on d4" in missed_focus
+                assert exact_path.encode() not in missed_focus
+                assert b'href="/plan/promotion"' not in missed_focus
                 same_result.update(evidence_id=evidence, status="incorrect")
-                other_miss = plan_data()
-                assert b"separate from this selected rehearsal" in other_miss
-                assert b"In that assessment the threatened piece was on d4" in other_miss
-                assert (
-                    f"/evidence/{source['evidence_id']}/related-protections".encode() in other_miss
-                )
+                other_miss = focus_data()
+                assert b"assessment source is separate from the selected rehearsal" in other_miss
+                assert b"the threatened piece was on d4" in other_miss
+                assert source_url.encode() in other_miss
                 assert b"Find a harder unfamiliar protection assessment" not in other_miss
                 same_result["status"] = "unknown"
-                unknown_daily = plan_data()
-                assert b"No current unassisted assessment result" in unknown_daily
-                assert b"Find a harder unfamiliar protection assessment" not in unknown_daily
-                assert (
-                    f"/evidence/{source['evidence_id']}/related-protections".encode()
-                    in unknown_daily
-                )
+                unknown_focus = focus_data()
+                assert b"Unfamiliar protection assessment" not in unknown_focus
+                assert source_url.encode() in unknown_focus
                 patch.setattr(plan_web, "admissible", lambda *_, capture=capture: capture)
 
                 same_origin = {**history, "evidence_id": evidence + 1}
@@ -1379,14 +1334,8 @@ def test_successful_protection_transfer_workflow(tmp_path, monkeypatch, capsys):
                 )[0]
                 assert f'href="/evidence/{evidence}"'.encode() in explanation
                 assert b"separate from the selected protection rehearsal" in explanation
-                daily_fork = client.get("/plan", base_url="https://coach.invalid", headers=headers)
-                assert (
-                    daily_fork.data.index(b"Due review")
-                    < daily_fork.data.index(b"Next focus: finding forks")
-                    < daily_fork.data.index(b"New puzzle")
-                )
-                assert b"Rehearse this fork" in daily_fork.data
-                assert f'href="/evidence/{evidence}"'.encode() in daily_fork.data
+                assert b"Rehearse this fork" in fork_rotation.data
+                assert b'href="/plan/promotion"' not in fork_rotation.data
                 patch.setattr(plan_web, "admissible", lambda *_, capture=capture: capture)
                 patch.setattr(plan_web, "fork_recommendation", lambda *_: None)
 
@@ -1442,6 +1391,7 @@ def test_successful_protection_transfer_workflow(tmp_path, monkeypatch, capsys):
                         "/plan/next-focus", base_url="https://coach.invalid", headers=headers
                     )
                     assert b"Next focus: find captures" in neutral.data
+                    assert b'href="/plan/promotion"' not in neutral.data
                     if status == "incorrect":
                         assert b"missed the target" in neutral.data
 
@@ -1457,17 +1407,15 @@ def test_successful_protection_transfer_workflow(tmp_path, monkeypatch, capsys):
                 assert (
                     b"verified miss" in only_fork.data and b"Rehearse this fork" in only_fork.data
                 )
-                missed_fork = plan_data()
-                assert b"verified miss" in missed_fork and b"name both targets" in missed_fork
-                assert f"/evidence/{evidence}/related-forks/find-verified".encode() in missed_fork
-                assert b"Matched fork assessment progress" in missed_fork
-                assert b"Knight forks in your games" in missed_fork
+                assert b"name both targets" in only_fork.data
+                assert (
+                    f"/evidence/{evidence}/related-forks/find-verified".encode() in only_fork.data
+                )
                 fork["assessment"] = {"status": "correct", "attempt": "fork-result"}
-                correct_fork = plan_data()
-                assert b"/plan/forks/next?attempt=fork-result" in correct_fork
+                assert b"/plan/forks/next?attempt=fork-result" in focus_data()
                 fork["assessment"] = {"status": "unknown"}
-                unknown_fork = plan_data()
-                assert b"No current unassisted assessment result" in unknown_fork
+                unknown_fork = focus_data()
+                assert b"Rehearse the shown source" in unknown_fork
                 assert b"/plan/forks/next?attempt=" not in unknown_fork
                 patch.setattr(plan_web, "fork_recommendation", lambda *_: None)
                 fallback = client.get("/plan", base_url="https://coach.invalid", headers=headers)
@@ -1476,8 +1424,7 @@ def test_successful_protection_transfer_workflow(tmp_path, monkeypatch, capsys):
                 assert b"Next focus: protect a piece" not in fallback.data
             assert db.connection.execute("PRAGMA data_version").fetchone()[0] == version
 
-            # A write after one family's source check invalidates the entire
-            # shared selection in both the daily card and the full focus page.
+            # A write after one family's source check invalidates the shared selection.
             counter = [10]
 
             def changed_generation(*_args, path=path, counter=counter, fork=fork):
@@ -1498,8 +1445,8 @@ def test_successful_protection_transfer_workflow(tmp_path, monkeypatch, capsys):
                 patch.setattr(plan_web, "protection_history", lambda *_, history=history: history)
                 patch.setattr(plan_web, "fork_recommendation", changed_generation)
                 patch.setattr("chess_coach.web_views.daily_plan", lambda *_, plan=plan, **_k: plan)
-                patch.setattr("chess_coach.plan_page.promotion_recommendation", lambda *_: None)
                 changed = client.get("/plan", base_url="https://coach.invalid", headers=headers)
+                assert counter == [10]
                 assert b"Due review" in changed.data and b"New puzzle" in changed.data
                 assert b"Capture practice</h3>" not in changed.data
                 assert b"Next focus: finding forks" not in changed.data

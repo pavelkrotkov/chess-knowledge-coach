@@ -6,6 +6,10 @@
 <h2>Next non-mate practice focus</h2>
 <p><a href="{{ url_for('views.plan') }}">Back to the daily plan</a>. Scheduled reviews come first.</p>
 <p>This check compares recurring capture and protection markers in a bounded recent sample. Counts describe the independent candidate games in this check. Rotation provides practice variety. Game progress and mastery are measured separately.</p>
+{% if suggest_promotion %}
+{% set verified_evidence = assessment.evidence_id if selected == "protection" else (capture if selected == "capture" else fork).source.evidence_id %}
+<p>Your <a href="{{ url_for('views.evidence_detail', evidence_id=verified_evidence) }}">{{ selected }} assessment</a> was verified correct without assistance. Before repeating this focus, <a href="{{ url_for('protection_plan.promotion') }}">check for promotion practice</a> for variety.</p>
+{% endif %}
 {% if capture %}
 <p>Capture: {{ capture.source.games }} independent candidate games in {{ capture.scanned }} recent markers checked. The selected source is {{ "reviewed" if capture.source.reviewed else "provisional and unreviewed" }}. {% if capture.limited %}Additional markers were not inspected.{% endif %} Marker matching does not rerun the detector for every observation.</p>
 {% else %}<p>No recurring current capture source was returned within the check, or the capture check was unavailable. Other sources may exist.</p>{% endif %}
@@ -61,7 +65,7 @@
 </section>
 {% endif %}
 {% if capture and selected != "capture" and capture.history.status == "correct" and capture.history.assistance == "unassisted" %}{% set focus_bound = true %}{% include "plan_capture_action.html" %}{% endif %}
-{% if protection and protection.source %}<p><a href="{{ url_for('related_protection.show', evidence_id=protection.source.evidence_id) }}">Find unfamiliar practice for the selected protection source</a>. The <a href="{{ url_for('related_protection.finder') }}">general finder</a> checks other sources.</p>{% endif %}
+{% if protection and protection.source %}<p><a href="{{ url_for('related_protection.show', evidence_id=protection.source.evidence_id, from_plan=1) }}">Find unfamiliar practice for the selected protection source</a>. The <a href="{{ url_for('related_protection.finder') }}">general finder</a> checks other sources.</p>{% endif %}
 {% set selected_evidence = protection.source.evidence_id if protection and protection.source else none %}
 {% include "protection_plan_assessment.html" %}
 {% endblock %}

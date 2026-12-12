@@ -19,6 +19,7 @@ def recommended(db: Database, version: str, puzzle_id: str, cursor: str | None) 
     except ValueError:
         return False
     return any(
-        item["corpus_version"] == version and item["puzzle_id"] == puzzle_id
+        item.get("corpus_version") == version and item.get("puzzle_id") == puzzle_id
         for item in result["items"]
+        if not item.get("unified_training")
     )

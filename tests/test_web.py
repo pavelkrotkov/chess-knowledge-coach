@@ -1,19 +1,24 @@
 """Private browser security and real review-to-practice flow."""
 
 import re
+from contextlib import closing
 from datetime import UTC, datetime
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any, cast
 
 import chess
 import chess.pgn
 import pytest
+from flask import g
 
 from chess_coach.db import Database
 from chess_coach.evidence_review import review_evidence
 from chess_coach.ingest import ingest_pgn
+from chess_coach.puzzle_sessions import show_attempt
 from chess_coach.tactical_opportunities import record_game_opportunities
 from chess_coach.web import create_app
+from chess_coach.web_db import close_database
 
 ORIGIN = "https://coach.invalid"
 LOGIN = "fixture-login"
@@ -36,6 +41,21 @@ def setup(tmp_path):
         (FEN,),
     )
     db.connection.commit()
+    evidence_id = _record_mate_evidence(db)
+    db.close()
+    app = create_app(
+        db_path=path,
+        subject="learner",
+        actor="fixture-reviewer",
+        corpus="fixture-v1",
+        login=LOGIN,
+        origin=ORIGIN,
+    )
+    app.testing = True
+    return path, app, evidence_id
+
+
+def _record_mate_evidence(db):
     game = chess.pgn.Game()
     board = chess.Board("8/8/8/8/4Q3/2K5/8/2k5 w - - 0 1")
     game.setup(board)
@@ -48,18 +68,225 @@ def setup(tmp_path):
     ingest_pgn(db, str(game))
     game_id = db.connection.execute("SELECT MAX(id) FROM games").fetchone()[0]
     results = record_game_opportunities(db, game_id, learner="learner")
-    evidence_id = cast(list[int], results[0]["evidence_ids"])[0]
-    db.close()
+    return cast(list[int], results[0]["evidence_ids"])[0]
+
+
+class _PlanForms(HTMLParser):
+    def __init__(self, body):
+        super().__init__()
+        self.offers = []
+        self.links = []
+        self.form = None
+        self.feed(body)
+
+    @property
+    def starts(self):
+        return [form for action, form in self.offers if action == "/practice/start"]
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "a":
+            self.links.append(values.get("href", ""))
+        if (
+            tag == "form"
+            and values.get("method") == "post"
+            and values.get("action") in {"/practice/start", "/unified/start"}
+        ):
+            self.form = {}
+            self.offers.append((values["action"], self.form))
+        if tag == "input" and self.form is not None and values.get("type") == "hidden":
+            self.form[values["name"]] = values["value"]
+
+    def handle_endtag(self, tag):
+        if tag == "form":
+            self.form = None
+
+
+def _fixture_corpus(db, version, puzzles):
+    corpus_id = db.connection.execute(
+        "INSERT INTO puzzle_corpora(version,source,checksum,state) VALUES(?,'fixture',?,'staging')",
+        (version, version),
+    ).lastrowid
+    db.connection.executemany(
+        """INSERT INTO puzzles(puzzle_id,corpus_id,fen,source,solution,rating,
+        rating_deviation,themes_json,objective) VALUES(?,?,?,'fixture',?,?,80,'[]','execute')""",
+        [(key, corpus_id, fen, line, rating) for key, fen, line, rating in puzzles],
+    )
+    db.connection.execute("UPDATE puzzle_corpora SET state='ready' WHERE id=?", (corpus_id,))
+    db.connection.commit()
+
+
+def _memory_plan_client(db, corpus, subject="learner"):
     app = create_app(
-        db_path=path,
-        subject="learner",
+        db_path=":memory:",
+        subject=subject,
         actor="fixture-reviewer",
-        corpus="fixture-v1",
+        corpus=corpus,
         login=LOGIN,
         origin=ORIGIN,
     )
     app.testing = True
-    return path, app, evidence_id
+    app.before_request(lambda: setattr(g, "db", db))
+    app.teardown_appcontext_funcs.remove(close_database)
+    return app.test_client()
+
+
+def _plan_forms(client, db, path="/plan"):
+    previous = db.connection.total_changes
+    page = client.get(path, base_url=ORIGIN, headers=HEADERS)
+    assert page.status_code == 200
+    assert db.connection.total_changes == previous
+    return _PlanForms(page.get_data(as_text=True))
+
+
+def _start_plan_item(client, db, form):
+    response = post(client, "/practice/start", **form)
+    assert response.status_code == 303 and response.headers["Location"] == "/practice"
+    page = client.get(response.headers["Location"], base_url=ORIGIN, headers=HEADERS)
+    assert page.status_code == 200
+    with client.session_transaction(base_url=ORIGIN) as browser:
+        assert browser["csrf"] == form["csrf"]
+        item_id = browser["item_id"]
+        attempt = show_attempt(db, browser["attempt"])
+    assert (attempt["corpus_version"], attempt["puzzle_id"], attempt["status"]) == (
+        form["version"],
+        form["puzzle_id"],
+        "active",
+    )
+    return item_id
+
+
+def _signed_continuation(db):
+    version = "continued"
+    invalid = [(f"skip-{index:03}", FEN, "g8h8", 400) for index in range(201)]
+    _fixture_corpus(db, version, [*invalid, ("continued-mate", FEN, "g8h8 c5f8", 1500)])
+    owner = _memory_plan_client(db, version)
+    first = _plan_forms(owner, db)
+    assert not first.starts
+    (continuation,) = [link for link in first.links if link.startswith("/plan?cursor=")]
+    page = _plan_forms(owner, db, continuation)
+    assert "/plan/next-focus" not in page.links and "/plan/promotion" not in page.links
+    (selected,) = [form for form in page.starts if form["puzzle_id"] == "continued-mate"]
+    assert selected["cursor"] and selected["csrf"]
+
+    foreign = _memory_plan_client(db, version, subject="another-learner")
+    foreign_page = foreign.get(continuation, base_url=ORIGIN, headers=HEADERS)
+    assert foreign_page.status_code == 400
+    with foreign.session_transaction(base_url=ORIGIN) as browser:
+        foreign_csrf = browser["csrf"]
+    before = db.connection.total_changes
+    assert (
+        post(foreign, "/practice/start", **(selected | {"csrf": foreign_csrf})).status_code == 400
+    )
+    assert db.connection.total_changes == before
+
+    # Publishing a new source advances the signed plan's real revision.
+    _fixture_corpus(db, "later-source", [])
+    before = db.connection.total_changes
+    assert owner.get(continuation, base_url=ORIGIN, headers=HEADERS).status_code == 400
+    assert post(owner, "/practice/start", **selected).status_code == 400
+    assert db.connection.total_changes == before
+
+    fresh = _plan_forms(owner, db)
+    (continuation,) = [link for link in fresh.links if link.startswith("/plan?cursor=")]
+    current = _plan_forms(owner, db, continuation)
+    (selected,) = [form for form in current.starts if form["puzzle_id"] == "continued-mate"]
+    assert selected["cursor"]
+    _start_plan_item(owner, db, selected)
+
+
+def _mixed_plan_starts():
+    from chess_coach.public_training import import_collection
+    from tests.test_objective_promotion import CONTENT, MANIFEST, ROOT
+
+    with closing(Database(":memory:")) as db:
+        db.initialize()
+        _fixture_corpus(db, "mixed", [("mate", FEN, "g8h8 c5f8", 1200)])
+        review_evidence(db, _record_mate_evidence(db), decision="accept", actor="fixture-reviewer")
+        assert import_collection(db, CONTENT, CONTENT, MANIFEST, project_root=ROOT)["accepted"] == 8
+        client = _memory_plan_client(db, "mixed")
+        plan = _plan_forms(client, db)
+        (promotion,) = [form for action, form in plan.offers if action == "/unified/start"]
+        assert promotion["key"] == "direct-white" and promotion["training"] == "1"
+        assert plan.starts[0]["puzzle_id"] == "mate"
+        opened = post(client, "/unified/start", **promotion)
+        assert opened.status_code == 303
+        assert (
+            client.get(opened.headers["Location"], base_url=ORIGIN, headers=HEADERS).status_code
+            == 200
+        )
+
+        # A due public item precedes the legacy puzzle and has no corpus_version.
+        due = _plan_forms(client, db)
+        action, scheduled = due.offers[0]
+        assert action == "/unified/start" and scheduled["item_id"]
+        assert scheduled["key"] == promotion["key"]
+        before = db.connection.total_changes
+        bad = {
+            "csrf": scheduled["csrf"],
+            "version": scheduled["version"],
+            "puzzle_id": scheduled["key"],
+        }
+        assert post(client, "/practice/start", **bad).status_code == 400
+        assert db.connection.total_changes == before
+        (mate,) = due.starts
+        assert mate["puzzle_id"] == "mate"
+        _start_plan_item(client, db, mate)
+
+
+def _default_plan_first_practice(monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("A plan page eagerly resolved optional practice")
+
+    monkeypatch.setattr("chess_coach.web_protection_plan.current_focus", forbidden)
+    monkeypatch.setattr("chess_coach.web_protection_plan.report", forbidden)
+    monkeypatch.setattr("chess_coach.plan_page.promotion_recommendation", forbidden)
+    mate = (FEN, "g8h8 c5f8")
+    other_mate = ("new-mate", "7k/1p6/6K1/2Q5/8/P7/8/8 b - - 17 14", "b7b6 c5f8", 1300)
+    with closing(Database(":memory:")) as db:
+        db.initialize()
+        goal_mate = ("goal-mate", "7k/1p6/6K1/2Q5/8/PP6/8/8 b - - 17 14", "b7b6 c5f8", 1400)
+        _fixture_corpus(db, "first-practice", [("first-mate", *mate, 1200), other_mate, goal_mate])
+        client = _memory_plan_client(db, "first-practice")
+        empty = _plan_forms(client, db)
+        assert not empty.offers and "/plan/next-focus" in empty.links
+        assert "/plan/promotion" in empty.links
+
+        evidence = _record_mate_evidence(db)
+        review_evidence(db, evidence, decision="accept", actor="fixture-reviewer")
+        new_only = _plan_forms(client, db)
+        first, *remaining = new_only.starts
+        assert first["puzzle_id"] == "first-mate" and first["csrf"]
+        assert all(form["puzzle_id"] in {"new-mate", "goal-mate"} for form in remaining)
+        before = db.connection.total_changes
+        assert post(client, "/practice/start", **(first | {"csrf": "wrong"})).status_code == 403
+        assert db.connection.total_changes == before
+        assert db.connection.execute("SELECT COUNT(*) FROM training_items").fetchone()[0] == 0
+        first_item = _start_plan_item(client, db, first)
+
+        due_and_new = _plan_forms(client, db)
+        due, new, *_ = due_and_new.starts
+        assert (due["puzzle_id"], new["puzzle_id"]) == ("first-mate", "new-mate")
+        before = db.connection.total_changes
+        assert post(client, "/practice/start", **(new | {"version": "missing"})).status_code == 400
+        assert db.connection.total_changes == before
+        assert _start_plan_item(client, db, due) == first_item
+        new_item = _start_plan_item(client, db, new)
+        assert new_item != first_item
+        goal = _plan_forms(client, db, "/plan?goal=mate&minutes=5")
+        assert "/plan/promotion" not in goal.links
+        (signed,) = [form for form in goal.starts if form["puzzle_id"] == "goal-mate"]
+        assert signed["cursor"] and signed["window_offer"] and signed["csrf"]
+        assert _start_plan_item(client, db, signed) not in {first_item, new_item}
+
+    _mixed_plan_starts()
+
+    # The continuation has its own signed scope, independent of goal windows.
+    with closing(Database(":memory:")) as db:
+        db.initialize()
+        evidence = _record_mate_evidence(db)
+        review_evidence(db, evidence, decision="accept", actor="fixture-reviewer")
+        _signed_continuation(db)
 
 
 def token(response, name="csrf"):
@@ -726,7 +953,11 @@ def test_private_access_and_csrf(setup, tmp_path, monkeypatch, caplog):
         focus.setattr("chess_coach.web_protection_plan.admissible", lambda *_: None)
         focus.setattr("chess_coach.web_protection_plan.report", lambda *_: None)
         focus.setattr("chess_coach.web_protection_plan.fork_recommendation", lambda *_: fork_only)
-        fork_page = compat_app.test_client().get("/plan", base_url=ORIGIN, headers=HEADERS)
+        daily = compat_client.get("/plan", base_url=ORIGIN, headers=HEADERS)
+        assert daily.status_code == 200 and b"Rehearse this fork" not in daily.data
+        links = _PlanForms(daily.get_data(as_text=True)).links
+        (detail,) = [link for link in links if link == "/plan/next-focus"]
+        fork_page = compat_client.get(detail, base_url=ORIGIN, headers=HEADERS)
     assert fork_page.status_code == 200
     assert (
         b"Next focus: finding forks" in fork_page.data and b"Rehearse this fork" in fork_page.data
@@ -906,7 +1137,7 @@ def test_private_access_and_csrf(setup, tmp_path, monkeypatch, caplog):
     invalid.close()
 
 
-def test_review_practice_completion_and_followup_plan(setup):
+def test_review_practice_completion_and_followup_plan(setup, monkeypatch):
     path, app, evidence_id = setup
     client = app.test_client()
     detail = client.get(f"/evidence/{evidence_id}", base_url=ORIGIN, headers=HEADERS)
@@ -958,6 +1189,7 @@ def test_review_practice_completion_and_followup_plan(setup):
         == 1
     )
     db.close()
+    _default_plan_first_practice(monkeypatch)
 
 
 def test_untrusted_review_text_is_escaped(setup):
