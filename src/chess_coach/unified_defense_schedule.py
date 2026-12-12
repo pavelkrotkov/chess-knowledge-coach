@@ -2,11 +2,11 @@
 
 import json
 
-from .learner_identity import normalize_identity
 from .mastery_time import parse_utc
 from .objective_contract import OWNED_HISTORY
 from .objective_fork_defense_contract import OBJECTIVE, VERSION
 from .objective_fork_defense_contract import is_source as anchored
+from .unified_defense_history import find
 from .unified_session_state import now
 from .unified_training_item import source_ref
 
@@ -33,49 +33,49 @@ def card(db, subject, key, fingerprint):
     ).fetchone()
 
 
-def _history(db, fen, item_id, subject, before):
-    # Enrollment has no item index. Seek by prompt and cap the input *before*
-    # joining by attempt. Rowid breaks ties even on a frozen clock.
-    return db.connection.execute(
-        """WITH recent AS MATERIALIZED (
-          SELECT rowid AS seq,attempt_id,subject,status FROM unified_sessions
-          INDEXED BY idx_recognition_unified_prompt
-          WHERE prompt_fen=? AND rowid < COALESCE(
-            (SELECT rowid FROM unified_sessions WHERE attempt_id=?),9223372036854775807)
-          ORDER BY rowid DESC LIMIT 256)
-        SELECT s.attempt_id,s.subject,s.status,c.attempt_id AS completed,c.training_attempt_id
-        FROM recent s CROSS JOIN unified_training_enrollments e ON e.attempt_id=s.attempt_id
-        LEFT JOIN unified_training_completions c ON c.attempt_id=s.attempt_id
-        WHERE e.item_id=? AND e.subject=? ORDER BY s.seq DESC""",
-        (fen, before, item_id, normalize_identity(subject)),
+def previous(db, row, item_id, cursor=None):
+    attempt, more = find(
+        db, row["prompt_fen"], item_id, row["subject"], before=row["attempt_id"], cursor=cursor
     )
+    if attempt:
+        owned = db.connection.execute(
+            "SELECT 1 FROM unified_sessions WHERE attempt_id=? AND subject=?",
+            (attempt, row["subject"]),
+        ).fetchone()
+        if not owned:
+            return None, None
+    return attempt, more
 
 
-def previous(db, row, item_id):
-    rows = _history(db, row["prompt_fen"], item_id, row["subject"], row["attempt_id"])
-    return next(
-        (
-            r["attempt_id"]
-            for r in rows
-            if r["training_attempt_id"] and r["subject"] == row["subject"]
-        ),
-        None,
-    )
-
-
-def outstanding(db, fen, item_id, subject, *, before=None):
-    # Admission is serialized, so only the newest enrollment can be open.
-    last = _history(db, fen, item_id, subject, before).fetchone()
-    if last is None:
+def outstanding(db, fen, item_id, subject, *, cursor=None, creating=None):
+    attempt, more = find(db, fen, item_id, subject, cursor=cursor, creating=creating)
+    if more:
+        return None, more
+    if not attempt:
         raise ValueError("cannot establish the latest defense enrollment")
+    return unfinished(db, attempt), None
+
+
+def unfinished(db, attempt):
+    last = db.connection.execute(
+        """SELECT s.attempt_id,s.subject,s.status,s.started_at,c.attempt_id AS completed
+        FROM unified_sessions s LEFT JOIN unified_training_completions c USING(attempt_id)
+        WHERE s.attempt_id=?""",
+        (attempt,),
+    ).fetchone()
+    if last is None:
+        raise ValueError("missing defense session")
     if last["completed"]:
         return None
-    request = db.connection.execute(
+    # A defense has one terminal answer. Ambiguous results must not release
+    # the card. Read at most two indexed requests without sorting the prefix.
+    requests = db.connection.execute(
         """SELECT r.result_json FROM objective_requests q LEFT JOIN objective_results r
         ON r.attempt_id=q.attempt_id AND r.event_id=q.event_id
-        WHERE q.attempt_id=? ORDER BY q.rowid DESC LIMIT 1""",
+        WHERE q.attempt_id=? LIMIT 2""",
         (last["attempt_id"],),
-    ).fetchone()
+    ).fetchall()
+    request = requests[0] if len(requests) == 1 else None
     # Unresolved (including cancelled) is terminal. Correct without a receipt
     # still needs the learning transaction, even after the queue is drained.
     if request and request[0] and json.loads(request[0]).get("status") == "unresolved":
@@ -89,11 +89,15 @@ def due(item):
     return when is not None and current is not None and when <= current
 
 
-def admit(db, row):
+def admit(db, row, cursor=None):
     # Called from start's BEGIN IMMEDIATE, before creating an item or enrollment.
     item = card(db, row["subject"], row["source_key"], row["snapshot_hash"])
-    if item and (
-        not due(item)
-        or outstanding(db, row["prompt_fen"], item["id"], row["subject"], before=row["attempt_id"])
-    ):
-        raise ValueError("scheduled defense already open or not due")
+    if not item:
+        if cursor is not None:
+            raise ValueError("defense history changed")
+        return
+    active, more = outstanding(
+        db, row["prompt_fen"], item["id"], row["subject"], cursor=cursor, creating=row["attempt_id"]
+    )
+    if active or more or not due(item):
+        raise ValueError("scheduled defense already open, unchecked or not due")

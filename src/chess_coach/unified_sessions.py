@@ -37,6 +37,7 @@ def start(
     plan_cursor=None,
     plan_corpus=None,
     expected_snapshot=None,
+    defense_cursor=None,
 ):
     from .curriculum_capture_due_scope import prepare as prepare_due
 
@@ -121,6 +122,7 @@ def start(
             created=not old,
             goal=goal,
             expected_snapshot=expected_snapshot,
+            defense_cursor=defense_cursor,
         )
         result = view(row)
         _opening_check(opening, db, project_root, subject)

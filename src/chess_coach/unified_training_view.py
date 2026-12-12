@@ -55,7 +55,7 @@ def finish(db, row, attempt_id, subject, event_id, result):
     return {**result, "learning": status(db, attempt_id)}
 
 
-def for_show(db, row, result):
+def for_show(db, row, result, *, previous_cursor=None):
     learning = status(db, row["attempt_id"])
     if row["source_type"] == "corpus" or learning is not None:
         result["learning"] = learning
@@ -64,6 +64,8 @@ def for_show(db, row, result):
         from .unified_defense_schedule import is_source, previous
 
         if is_source(row):
-            learning["previous"] = previous(db, row, learning["item_id"])
+            learning["previous"], learning["previous_cursor"] = previous(
+                db, row, learning["item_id"], previous_cursor
+            )
     if learning and result.get("verification", {}).get("status") == "unresolved":
         learning["state"] = "unresolved"

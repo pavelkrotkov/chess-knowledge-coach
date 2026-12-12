@@ -18,10 +18,10 @@ from .unified_session_events import show
 from .unified_sessions import start
 from .web_board import board_rows
 from .web_db import database
+from .web_defense_history import unified_practice
 from .web_opening_launch import options as opening_options
 from .web_opening_launch import start_error
 from .web_practice_history import selected_step, unified_history
-from .web_unified_actions import unified_practice
 from .web_unified_training import item_id as training_item_id
 from .web_unified_unavailable import unavailable
 
@@ -43,6 +43,7 @@ def begin():
             training=request.form.get("training") == "1",
             item_id=training_item_id(),
             expected_snapshot=request.form.get("snapshot"),
+            defense_cursor=request.form.get("defense_cursor"),
             window_offer=request.form.get("window_offer") or None,
             **opening_options(),
             **options,
@@ -56,7 +57,12 @@ def begin():
 @unified_practice.get("/unified/<attempt>")
 def show_page(attempt):
     try:
-        state = show(database(), attempt, current_app.config["SUBJECT"])
+        state = show(
+            database(),
+            attempt,
+            current_app.config["SUBJECT"],
+            previous_cursor=request.args.get("previous"),
+        )
         steps = unified_history(database(), attempt, current_app.config["SUBJECT"])
         steps = append_reply(database(), attempt, current_app.config["SUBJECT"], steps)
         steps = append_pawn_reply(database(), attempt, current_app.config["SUBJECT"], steps)

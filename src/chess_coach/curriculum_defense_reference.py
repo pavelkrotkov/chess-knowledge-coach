@@ -30,9 +30,12 @@ def candidate(db, row, ref, *, check=None):
         if not _matches(db, owner, key, fingerprint, source, row["id"]):
             return False, None
         fen = source["prompt_fen"]
-        # Keep the prompt reserved in the schedule scan while hiding the due action.
-        if "due" in dict(row) and outstanding(db, fen, row["id"], owner):
-            return True, None
+        if "due" in dict(row):
+            active, more = outstanding(db, fen, row["id"], owner)
+            if active:
+                return True, None
+            if more:
+                return True, {"defense_check": {"key": key, "cursor": more}}
     except (TypeError, ValueError, KeyError, IndexError):
         return False, None
     if check:
@@ -42,7 +45,7 @@ def candidate(db, row, ref, *, check=None):
         "source_version": version,
         "source_key": key,
         "prompt_fen": fen,
-        "prompt_key": " ".join(chess.Board(fen).fen(en_passant="fen").split()[:4]),
+        "prompt_key": "prevent:" + " ".join(chess.Board(fen).fen(en_passant="fen").split()[:4]),
         "skill": "fork",
         "operation": "prevent",
         "objective": "Prevent the anchored knight fork.",

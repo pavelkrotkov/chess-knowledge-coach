@@ -12,19 +12,23 @@ def library(db, subject):
     if not db.compat32:
         for item in page["candidates"]:
             try:
-                item.update(_offer(db, subject, item["key"]))
+                item.update(offer(db, subject, item["key"]))
             except (ValueError, KeyError, TypeError, IndexError):
                 continue
     return page
 
 
-def _offer(db, subject, key):
+def offer(db, subject, key, cursor=None):
     source = resolve(db, VERSION, key, subject)
     fingerprint = snapshot_hash(source)
     item = card(db, subject, key, fingerprint)
     if not item:
+        if cursor is not None:
+            raise ValueError("defense source changed")
         return {"snapshot": fingerprint}
-    active = outstanding(db, source["prompt_fen"], item["id"], subject)
+    active, more = outstanding(db, source["prompt_fen"], item["id"], subject, cursor=cursor)
+    if more:
+        return {"more": more}
     if active:
         return {
             "attempt": active["attempt_id"] if active["subject"] == subject else None,
@@ -32,4 +36,4 @@ def _offer(db, subject, key):
         }
     if not due(item):
         return {"due": item["due"]}
-    return {"snapshot": fingerprint, "item_id": item["id"]}
+    return {"snapshot": fingerprint, "item_id": item["id"], "cursor": cursor}
