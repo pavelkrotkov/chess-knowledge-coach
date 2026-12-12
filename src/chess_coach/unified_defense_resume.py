@@ -3,6 +3,8 @@
 from .learner_identity import normalize_identity
 from .objective_fork_defense_contract import VERSION
 from .unified_defense_schedule import SOURCE, unfinished
+from .unified_session_state import session_row
+from .unified_source_current import require_current
 
 PAGE = 32
 
@@ -43,12 +45,26 @@ def _enrolled(db, subject, row):
     ).fetchone()
 
 
+def _current(db, subject, attempt):
+    try:
+        require_current(db, session_row(db, attempt, subject))
+    except ValueError:
+        return False
+    return True
+
+
+def visible_recent(db, subject, row):
+    if db.compat32 or not _enrolled(db, subject, row):
+        return True
+    return _current(db, subject, row["attempt_id"])
+
+
 def resume(db, subject, after):
     rows = _rows(db, subject, after)
     attempts = []
     for row in rows[:PAGE]:
         if _enrolled(db, subject, row):
             active = unfinished(db, row["attempt_id"])
-            if active:
+            if active and _current(db, subject, row["attempt_id"]):
                 attempts.append(active)
     return attempts, rows[PAGE - 1]["attempt_id"] if len(rows) > PAGE else None

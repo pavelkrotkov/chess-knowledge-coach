@@ -201,6 +201,60 @@ def displaced(db, evidence, patch):
     assert count(db, "training_attempts") == 1
 
 
+def reviewed_links(db, evidence, patch):
+    from chess_coach import unified_defense_resume
+
+    client = browser(db)
+    other = browser(db, "other_learner")
+    (first,) = scheduled(client, LIBRARY)
+    older = post(client, START, first)
+    resume = link(get(client, LIBRARY), RESUME)
+    assert link(get(client, resume), "Resume scheduled defense") == older
+    assert older not in get(other, resume)
+    get(other, older, 404)
+
+    obsolete = []
+    for number, label in enumerate(("Resume scheduled defense", "Check pending defense"), 1):
+        key = another(db, number)
+        patch.setattr(Clock, "at", Clock.at + timedelta(seconds=1))
+        (offer,) = [f for f in scheduled(client, LIBRARY) if f["key"] == key]
+        url = post(client, START, offer)
+        (move,) = forms(get(client, url), MOVE)
+        if label == "Check pending defense":
+            play(client, url)
+        for path in (LIBRARY, resume):
+            assert f'href="{url}">{label}</a>' in get(client, path)
+        assert url in get(client, "/library")
+
+        detail = f"/evidence/{key}"
+        (review,) = forms(get(client, detail), detail + "/review")
+        assert post(client, detail + "/review", review | {"decision": "accept"}) == detail
+        post(client, MOVE, move | {"move": "a1b1"}, 400)
+        get(client, url, 404)
+        post(client, START, offer, 400)
+        obsolete.append(url)
+        for path in (link(get(client, LIBRARY), RESUME), "/library", LIBRARY):
+            page = get(client, path)
+            assert all(old not in page for old in obsolete)
+            assert older in page
+        (fresh,) = [f for f in scheduled(client, LIBRARY) if f["key"] == key]
+        assert fresh["snapshot"] != offer["snapshot"]
+
+    # Both newer rows are stale. Continue from the last raw row, even on an empty page.
+    patch.setattr(unified_defense_resume, "PAGE", 2)
+    page = get(client, link(get(client, "/library"), RESUME))
+    assert "No unfinished defenses on this page" in page
+    more = link(page, "Check older attempts")
+    get(other, more, 404)
+    assert link(get(client, more), "Resume scheduled defense") == older
+    assert forms(get(client, older), MOVE)
+    assert count(db, "objective_requests") == 1
+    assert count(db, "training_attempts") == 0
+    new = post(client, START, fresh)
+    assert new not in obsolete and forms(get(client, new), MOVE)
+    assert link(get(client, resume), "Resume scheduled defense") == new
+
+
 def paged(db, evidence, patch):
     # Small pages put real same-position enrollments on three separate pages.
     patch.setattr(unified_defense_history, "PAGE", 2)
