@@ -668,7 +668,7 @@ def _practice_canary(*_args):
     raise ValueError("untrusted-canary")
 
 
-def test_repertoire_practice_privacy(tmp_path, monkeypatch):
+def _repertoire_practice_privacy(tmp_path, monkeypatch):
     data_dir = tmp_path / ".runtime" / "data"
     data_dir.mkdir(parents=True, mode=0o700)
     with closing(Database(data_dir / "practice.sqlite")) as db:
@@ -699,7 +699,10 @@ def test_repertoire_practice_privacy(tmp_path, monkeypatch):
         _repertoire_practice_controls(db, tmp_path, monkeypatch)
 
 
-def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypatch):
+def test_repertoire_transpositions_colors_refresh_and_privacy(
+    tmp_path, monkeypatch, tmp_path_factory
+):
+    _repertoire_practice_privacy(tmp_path_factory.mktemp("repertoire-practice"), monkeypatch)
     data_dir = tmp_path / ".runtime" / "data"
     data_dir.mkdir(parents=True, mode=0o700)
     planning_dir = tmp_path / ".runtime" / "planning"
