@@ -1,12 +1,18 @@
 """Review the game source behind a cached, deduplicated prevention score."""
 
+from contextlib import closing
 from datetime import timedelta
 
 import pytest
 
-from chess_coach import evidence_review, evidence_review_effects, fork_detector
+from chess_coach import evidence_review, evidence_review_effects, fact_run_apply, fork_detector
+from chess_coach.db import Database
 from chess_coach.evidence_review import review_evidence
+from chess_coach.fact_runs import record_fact_run
+from chess_coach.fork_defense_contract import MAPPER, PRODUCER, SCOPE
 from chess_coach.mapping_invalidation import supersede_mapping
+from chess_coach.mapping_runs import record_mapping_run_in_transaction
+from chess_coach.mapping_transaction import mapping_transaction
 from chess_coach.mastery import update_mastery
 from chess_coach.objective_fork_contract import MISS_VERSION
 from chess_coach.objective_fork_defense_contract import VERSION
@@ -59,7 +65,7 @@ def fixture_pgn(db):
         db.close()
 
 
-def source_review(db, evidence, patch):
+def cached_score(db, evidence, patch):
     older = grade(db, evidence, "older")
     patch.setattr(Clock, "at", Clock.at + timedelta(minutes=10))
     newer = grade(db, evidence, "newer")
@@ -83,6 +89,11 @@ def source_review(db, evidence, patch):
     assert score(db, "execute")["supporting_evidence_ids"] == [executed]
 
     check_unrelated(db, unused, uncounted, newer, before["policy_version"])
+    return mirrored, third, executed
+
+
+def source_review(db, evidence, patch):
+    mirrored, third, executed = cached_score(db, evidence, patch)
     check_rollback(db, evidence, patch)
 
     review(db, evidence, "reject")
@@ -123,14 +134,15 @@ def check_unrelated(db, unused, uncounted, newer, policy):
     db.connection.commit()
     review(db, uncounted, "reject")
     review(db, unused, "reject")
-    supersede_mapping(
-        db,
-        db.connection.execute(
-            "SELECT mapping_run_id FROM evidence_mappings WHERE id=?", (unused,)
-        ).fetchone()[0],
-    )
+    run = db.connection.execute(
+        "SELECT mapping_run_id FROM evidence_mappings WHERE id=?", (unused,)
+    ).fetchone()[0]
+    supersede_mapping(db, run)
     db.connection.commit()
     review(db, unused)
+    changes = db.connection.total_changes
+    supersede_mapping(db, run)
+    assert db.connection.total_changes == changes
     review(db, newer)
     assert not stale_keys(db)
 
@@ -159,3 +171,94 @@ def check_rollback(db, evidence, patch):
             finally:
                 db.connection.rollback()
         assert not stale_keys(db)
+
+
+def replace_facts(db):
+    return record_fact_run(
+        db,
+        position_id=1,
+        producer=PRODUCER,
+        detector_version="fresh",
+        input_data={"analysis": "replacement"},
+        facts=[],
+    )
+
+
+def lineage(db, evidence):
+    return tuple(
+        db.connection.execute(
+            """SELECT e.human_validated, m.status, l.active, d.status
+        FROM evidence_mappings e JOIN mapping_runs m ON m.id=e.mapping_run_id
+        JOIN evidence_fact_links l ON l.evidence_id=e.id
+        JOIN detector_facts f ON f.id=l.fact_id JOIN detector_runs d ON d.id=f.run_id
+        WHERE e.id=?""",
+            (evidence,),
+        ).fetchone()
+    )
+
+
+def event_counts(db):
+    return count(db, "mastery_events"), count(db, "evidence_review_events")
+
+
+def check_mapping_replacement(db, evidence, patch):
+    # Replace only the mapping, including when exact event support is out of budget.
+    for limit in (None, "LOOKUP_WINDOW", "SUPPORT_LIMIT"):
+        with (
+            patch.context() as bounded,
+            pytest.raises(RuntimeError, match="rollback mapping"),
+            mapping_transaction(db),
+        ):
+            if limit:
+                bounded.setattr(evidence_review_effects, limit, 0)
+            record_mapping_run_in_transaction(
+                db,
+                position_id=1,
+                producer=MAPPER,
+                mapper_version="fresh",
+                subject=LEARNER,
+                operation="prevent",
+                scope_key=SCOPE,
+                input_data={"analysis": "replacement"},
+                mappings=[],
+            )
+            assert lineage(db, evidence) == (0, "superseded", 0, "active")
+            assert stale_keys(db) == {(LEARNER, "fork", "prevent")}
+            raise RuntimeError("rollback mapping")
+        assert lineage(db, evidence) == (0, "active", 1, "active") and not stale_keys(db)
+
+
+def source_replacement(db, evidence, patch):
+    mirrored, third, executed = cached_score(db, evidence, patch)
+    active = (0, "active", 1, "active")
+    retired = (0, "superseded", 0, "superseded")
+    affected = {(LEARNER, "fork", "prevent")}
+    events = event_counts(db)
+    assert lineage(db, evidence) == active and not stale_keys(db)
+
+    def fail_after_retirement(*args, **kwargs):
+        assert lineage(db, evidence) == retired
+        assert stale_keys(db) == affected
+        raise RuntimeError("rollback detector")
+
+    with closing(Database(db.path)) as reader:
+        check_mapping_replacement(db, evidence, patch)
+        with patch.context() as fault:
+            fault.setattr(fact_run_apply, "insert_run", fail_after_retirement)
+            with pytest.raises(RuntimeError, match="rollback detector"):
+                replace_facts(db)
+        assert lineage(reader, evidence) == active and not stale_keys(reader)
+        assert event_counts(reader) == events
+        result = replace_facts(db)
+        assert result["fact_ids"] == [] and not result["replayed"]
+        assert lineage(reader, evidence) == retired
+        assert stale_keys(reader) == affected
+        changes = db.connection.total_changes
+        assert replace_facts(db) == {**result, "replayed": True}
+        assert db.connection.total_changes == changes
+        assert event_counts(reader) == events
+    after = score(db)
+    assert after["exclusions"]["invalid_training_lineage"] == 2
+    assert after["supporting_evidence_ids"] == [mirrored, third]
+    assert after["context_count"] == 2 and after["mastery"] is None
+    assert score(db, "execute")["supporting_evidence_ids"] == [executed]

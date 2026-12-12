@@ -14,7 +14,7 @@ def invalidate_changed_eligibility(db: Database, row: Row, decision: str) -> Non
     if row["mapping_run_id"] is not None and row["run_status"] != "active":
         return
     changed = (row["human_validated"] == 1) != (decision == "accept")
-    if not changed and not _uses_defense(db, row):
+    if not changed and not uses_defense(db, row):
         return
     db.connection.execute(
         "UPDATE mastery_states SET is_stale = 1 WHERE subject = ? AND skill = ? AND operation = ?",
@@ -22,9 +22,10 @@ def invalidate_changed_eligibility(db: Database, row: Row, decision: str) -> Non
     )
 
 
-def _uses_defense(db: Database, row: Row) -> bool:
-    # Only the game snapshot embeds the review event. A second acceptance
-    # also changes it, whereas rejected or revoked sources cannot supply it.
+def uses_defense(db: Database, row: Row) -> bool:
+    """Check current training support while the game mapping is still active."""
+    # A second acceptance changes the snapshot too. Rejected or revoked
+    # sources cannot supply it.
     if db.compat32 or row["mapping_producer"] != MAPPER:
         return False
     from .evidence_review_state import _summary

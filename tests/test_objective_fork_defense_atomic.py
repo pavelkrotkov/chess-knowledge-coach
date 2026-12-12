@@ -16,7 +16,7 @@ def test_duplicate_worker_call_keeps_one_immutable_result(monkeypatch):
     from chess_coach.unified_sessions import start
     from chess_coach.unified_training_complete import complete
     from tests.fork_defense_history import displaced, long_history, paged, reviewed_links, shared
-    from tests.fork_defense_mastery import source_review
+    from tests.fork_defense_mastery import source_replacement, source_review
     from tests.fork_defense_schedule import controls, count, round_trip, setup, stale
     from tests.test_objective_fork_defense import VERSION
 
@@ -54,6 +54,7 @@ def test_duplicate_worker_call_keeps_one_immutable_result(monkeypatch):
         paged,
         shared,
         source_review,
+        source_replacement,
     ):
         with monkeypatch.context() as patch:
             db, evidence = setup(patch)
