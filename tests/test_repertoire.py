@@ -1,5 +1,7 @@
 """Behavioral coverage of the private, descriptive repertoire."""
 
+from contextlib import closing
+
 import pytest
 
 from chess_coach.db import Database
@@ -666,7 +668,38 @@ def _practice_canary(*_args):
     raise ValueError("untrusted-canary")
 
 
-def _repertoire_fixture(tmp_path):
+def test_repertoire_practice_privacy(tmp_path, monkeypatch):
+    data_dir = tmp_path / ".runtime" / "data"
+    data_dir.mkdir(parents=True, mode=0o700)
+    with closing(Database(data_dir / "practice.sqlite")) as db:
+        db.initialize()
+        for text in (
+            game("Learner", "Opponent", "1. d4 d5 2. Nf3 Nf6 3. c4", second=3),
+            game("Learner", "Opponent", "1. Nf3 Nf6 2. d4 d5 3. g3", "0-1", second=3),
+            game("Opponent", "Learner", "1. d4 d5 2. Nf3 Nf6", second=2),
+            game("Other", "Opponent", "1. c3 h5", second=6),
+            game("Learner", "Opponent", "1. e4 e5", "*", second=1),
+            game("Learner", "Opponent", "1. c4 e5"),
+            game("Learner", "Opponent", "1. Nf3 d5", second=70),
+        ):
+            ingest_pgn(db, text)
+        source = tmp_path / "opening.tsv"
+        source.write_text(
+            "eco\tname\tmoves\nD00\tTest\td4 d5 Nf3 Nf6\nA04\tAlternate\tNf3 Nf6 d4 d5\nD20\tOther\td4 Nf6 c4\nD30\tC line\td4 d5 Nf3 Nf6 c4\nA10\tG line\tNf3 Nf6 d4 d5 g3\nD31\tE line\td4 d5 Nf3 Nf6 e3\nD32\tFollow A\td4 d5 Nf3 Nf6 c4 e6 Nc3\nD33\tFollow B\tNf3 Nf6 d4 d5 c4 e6 e3\nA00\tPrivate outside opening\tc3 h5\n"
+        )
+        import_openings(db, source, version="test", source_url="cc0://test")
+        config = PipelineConfig(
+            learner="learner",
+            opening_version="test",
+            opening_source="cc0://test",
+            classifier_version="1.1.0",
+        )
+        for game_id in (1, 2, 3, 4, 5):
+            assert run_opening(db, game_id, game_input(db, game_id), config)["status"] == "complete"
+        _repertoire_practice_controls(db, tmp_path, monkeypatch)
+
+
+def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypatch):
     data_dir = tmp_path / ".runtime" / "data"
     data_dir.mkdir(parents=True, mode=0o700)
     planning_dir = tmp_path / ".runtime" / "planning"
@@ -678,7 +711,7 @@ def _repertoire_fixture(tmp_path):
         game("Learner", "Opponent", "1. d4 d5 2. Nf3 Nf6 3. c4", second=3),
         game("Learner", "Opponent", "1. Nf3 Nf6 2. d4 d5 3. g3", "0-1", second=3),
         game("Opponent", "Learner", "1. d4 d5 2. Nf3 Nf6", second=2),
-        game("Other", "Opponent", "1. c3 h5", second=6),
+        game("Other", "Opponent", "1. d4 d5 2. Nf3 Nf6", second=6),
         game("Learner", "Opponent", "1. e4 e5", "*", second=1),
         game("Learner", "Opponent", "1. c4 e5"),
         game("Learner", "Opponent", "1. Nf3 d5", second=70),
@@ -686,7 +719,7 @@ def _repertoire_fixture(tmp_path):
         ingest_pgn(db, text)
     source = tmp_path / "opening.tsv"
     source.write_text(
-        "eco\tname\tmoves\nD00\tTest\td4 d5 Nf3 Nf6\nA04\tAlternate\tNf3 Nf6 d4 d5\nD20\tOther\td4 Nf6 c4\nD30\tC line\td4 d5 Nf3 Nf6 c4\nA10\tG line\tNf3 Nf6 d4 d5 g3\nD31\tE line\td4 d5 Nf3 Nf6 e3\nD32\tFollow A\td4 d5 Nf3 Nf6 c4 e6 Nc3\nD33\tFollow B\tNf3 Nf6 d4 d5 c4 e6 e3\nA00\tPrivate outside opening\tc3 h5\n"
+        "eco\tname\tmoves\nD00\tTest\td4 d5 Nf3 Nf6\nA04\tAlternate\tNf3 Nf6 d4 d5\nD20\tOther\td4 Nf6 c4\nD30\tC line\td4 d5 Nf3 Nf6 c4\nA10\tG line\tNf3 Nf6 d4 d5 g3\nD31\tE line\td4 d5 Nf3 Nf6 e3\nD32\tFollow A\td4 d5 Nf3 Nf6 c4 e6 Nc3\nD33\tFollow B\tNf3 Nf6 d4 d5 c4 e6 e3\n"
     )
     import_openings(db, source, version="test", source_url="cc0://test")
     config = PipelineConfig(
@@ -697,15 +730,6 @@ def _repertoire_fixture(tmp_path):
     )
     for game_id in (1, 2, 3, 5):
         assert run_opening(db, game_id, game_input(db, game_id), config)["status"] == "complete"
-    assert run_opening(db, 4, game_input(db, 4), config)["status"] == "complete"
-    return db, source, config, planning_dir
-
-
-def test_repertoire_transpositions_colors_refresh_and_privacy(tmp_path, monkeypatch):
-    db, source, config, planning_dir = _repertoire_fixture(tmp_path)
-    path = db.path
-    data_dir = path.parent
-    _repertoire_practice_controls(db, tmp_path, monkeypatch)
     db.connection.execute("UPDATE style_game_times SET status='stale' WHERE game_id=4")
     report = repertoire_report(db, "learner")
     assert [g["id"] for g in report["games"]] == [2, 1, 3, 5]
