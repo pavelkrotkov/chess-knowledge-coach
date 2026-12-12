@@ -4,26 +4,20 @@ from .fork_repeat_grade import instant
 from .fork_repeat_identity import distinct
 
 
-def _opportunity(turn):
-    proved = {root["move"] for root in turn["roots"] if root["state"] == "proved"}
-    if not proved or turn["unsearched"] != 0 or len(turn["roots"]) != turn["total"]:
-        return False
-    return turn["outcome"] == ("played" if turn["played"] in proved else "awaiting")
-
-
 def _opportunities(game, positions):
     # Require complete detail for the displayed game's denominator, even
     # though a single checked game can never qualify two comparison windows.
     turns = game["turns"]
-    if (
-        not positions
-        or game["eligible"] != len(turns)
-        or positions != {t["position_id"] for t in turns}
-    ):
+    if not positions or not len(positions) == game["eligible"] == len(turns):
         return None
-    opportunities = [turn for turn in turns if turn["outcome"] in {"played", "awaiting"}]
-    if not all(map(_opportunity, opportunities)):
+    if positions != {t["position_id"] for t in turns}:
         return None
+    opportunities = []
+    for turn in turns:
+        if not turn["fully_checked"]:
+            return None
+        if turn["outcome"] != "no_candidate":
+            opportunities.append(turn)
     return opportunities
 
 

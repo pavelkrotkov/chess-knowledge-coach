@@ -3,7 +3,9 @@
 from .fork_progress_window import LIMIT
 from .fork_repeat_grade import grade, source
 from .fork_repeat_identity import bounded_game
+from .fork_repeat_source import shared_source
 from .objective_fork_contract import is_miss_source
+from .recurrence_snapshot import read_snapshot
 from .unified_session_state import session_row
 
 
@@ -48,10 +50,11 @@ def _consecutive(db, first, second):
 def example(db, subject, cutoff, check):
     if db.compat32:
         return None
-    pair = _pair(db, subject)
-    if not pair or not _consecutive(db, *pair):
-        return None
-    return _verified_pair(db, subject, pair, cutoff, check)
+    with read_snapshot(db):
+        pair = _pair(db, subject)
+        if not pair or not _consecutive(db, *pair):
+            return None
+        return _verified_pair(db, subject, pair, cutoff, check)
 
 
 def _verified_pair(db, subject, pair, cutoff, check):
@@ -64,9 +67,10 @@ def _verified_pair(db, subject, pair, cutoff, check):
         return None
     bounded_game(db, origin["game_id"])
     check()
-    first = grade(db, a, cutoff)
-    check()
-    second = grade(db, b, cutoff)
+    with shared_source(db, a, origin["game_id"]):
+        first = grade(db, a, cutoff)
+        check()
+        second = grade(db, b, cutoff)
     if first["prompt"] != second["prompt"]:
         return None
     ordered = first["settled"] < second["start"]

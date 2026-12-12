@@ -27,31 +27,60 @@ def bounded_game(db, game_id):
     return game
 
 
-def _linked_id(value):
-    # A Lichess player link may append a four-character player token to
-    # the eight-character game ID. Neither side nor fragment identifies a game.
-    match = re.search(r"lichess[.]org/(?:game/export/)?([a-zA-Z0-9]{6,})", value, re.I)
-    if match:
-        return match[1][:8]
-    match = re.search(r"chess[.]com/(?:game/(?:live|daily)|live/game)/(\d+)", value, re.I)
-    return match[1] if match else ""
+def _linked_ids(value):
+    # Preserve the literal token too. A provider ID can arrive as a URL
+    # even in GameId, or as a bare token in Site or Link.
+    links = re.findall(r"(?i:lichess[.]org/(?:game/export/)?)([a-zA-Z0-9]{6,})", value)
+    links += re.findall(
+        r"(?i:chess[.]com/(?:analysis/)?(?:game/(?:live|daily)|live/game)/)([0-9]+)", value
+    )
+    if links:
+        return set(links)
+    # Preserve an opaque game URL literally when the provider is unknown.
+    if re.match(r"https?://[^/]+/[^/?#]", value, re.I):
+        return {value}
+    if re.fullmatch(r"[a-zA-Z0-9]{8}(?:[a-zA-Z0-9]{4})?|[0-9]+", value):
+        return {value}
+    return set()
 
 
-def _provider(game):
-    # Local PGNs can carry the same provider ID as a direct import. Do not
-    # choose between conflicting tags or silently accept a repeated tag.
-    tags = re.findall(r'(?mi)^\s*\[(GameId|Site|Link|UTCDate|UTCTime)\s+"([^"]*)"', game["pgn"])
+def _canonical(value):
+    # Lichess player links add four characters to the case-sensitive game ID.
+    if re.fullmatch(r"[a-zA-Z0-9]{12}", value):
+        return value[:8]
+    return value
+
+
+def _headers(game):
+    tags = re.findall(r'(?mi)^[ \t]*\[(GameId|Site|Link|UTCDate|UTCTime)\s+"([^"]*)"', game["pgn"])
     headers = {key.lower(): value.strip() for key, value in tags}
     if len(headers) != len(tags):
         raise ValueError("repeated game metadata")
-    values = {headers.get("gameid", "")}
-    if game["source"] == "lichess":
-        values.add(game["source_id"])
-    values.update(_linked_id(headers.get(key, "")) for key in ("site", "link"))
-    values.discard("")
-    if len(values) > 1:
+    return headers
+
+
+def _tokens(game, record):
+    headers = _headers(game)
+    values = set()
+    for field in (headers.get("site", ""), headers.get("link", ""), game["site"] or ""):
+        values.update(_linked_ids(field.strip()))
+    # Non-provider imports normally use the raw PGN digest as their record ID.
+    if game["source"] == "lichess" or not re.fullmatch("[a-f0-9]{64}", record):
+        values.update(_linked_ids(record) or {record})
+    if token := headers.get("gameid"):
+        values.update(_linked_ids(token) or {token})
+    return values
+
+
+def _provider(game):
+    record = game["source_id"].strip()
+    values = _tokens(game, record)
+    if "/" in game["source"]:
+        values.update(_linked_ids(game["source"]))
+    canonical = {_canonical(value) for value in values}
+    if len(canonical) > 1:
         raise ValueError("conflicting game identities")
-    return {("provider", value) for value in values}
+    return {("provider", value) for value in values | canonical | {record}}
 
 
 def _history(db, subject, game_id):
@@ -71,7 +100,7 @@ def _history(db, subject, game_id):
         game["black"],
         None,
     )
-    keys = {("dated", first["game_key"]), ("replay", replay), ("record", game["source_id"])}
+    keys = {("dated", first["game_key"]), ("replay", replay)}
     return keys | _provider(game), positions
 
 

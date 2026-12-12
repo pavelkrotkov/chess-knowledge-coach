@@ -19,8 +19,10 @@ def test_certified_fork_progress_workflow(tmp_path, monkeypatch):
     from chess_coach.fork_progress_report import report
     from chess_coach.related_fork_assessment_finder import find
     from chess_coach.related_fork_assessment_start import start
+    from tests.fork_repeat_checks import regressions
     from tests.fork_repeat_workflow import workflow
 
+    regressions(tmp_path, monkeypatch)
     workflow(tmp_path, monkeypatch)
     path = tmp_path / "progress.sqlite"
     db, evidence = owned_fork(path, monkeypatch, "f6g5")

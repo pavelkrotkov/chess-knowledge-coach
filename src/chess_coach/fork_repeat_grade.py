@@ -12,7 +12,12 @@ from .unified_training_owned_fork import binding
 
 def instant(value):
     # fromisoformat alone fills missing seconds and silently truncates long fractions.
-    if not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)", value):
+    # It also normalizes invalid offset minutes (e.g. +00:60) to an hour.
+    if not re.fullmatch(
+        r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)",
+        value,
+        re.ASCII,
+    ):
         raise ValueError("imprecise time")
     time = parse_utc(value)
     if time is None:

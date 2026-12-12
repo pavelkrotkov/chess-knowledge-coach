@@ -37,9 +37,9 @@ def _page(path, root, subject=SUBJECT):
     return response.get_data(as_text=True)
 
 
-def _practice(db, evidence, patch, case, root):
+def _practice(db, evidence, patch, case, root, *, origin=START):
     def now():
-        return (START + timedelta(seconds=seconds)).isoformat()
+        return (origin + timedelta(seconds=seconds)).isoformat()
 
     for module in (
         "unified_sessions",
@@ -66,7 +66,7 @@ def _practice(db, evidence, patch, case, root):
 
     def open_repeat():
         nonlocal seconds
-        seconds = 3 if case == "early" else 61
+        seconds = {"early": 3, "micro_early": 60.999999}.get(case, 61)
         start(db, attempt_id="owned-repeat", **source)
 
     finish = unified_fork_worker.finish_objective
@@ -80,7 +80,7 @@ def _practice(db, evidence, patch, case, root):
 
     with patch.context() as worker:
         worker.setattr(unified_fork_worker, "finish_objective", settle)
-        seconds = 2
+        seconds = 61 if case == "settled_tie" else 2
         if case == "late":
             open_repeat()
             seconds = 61.25
@@ -111,14 +111,8 @@ def _practice(db, evidence, patch, case, root):
         assert process(db, SUBJECT)["outcomes"] == {"correct": 1}
 
 
-def _games(db, path, root, patch):
-    def scanned(pgn):
-        assert ingest_pgn(db, pgn)["games"] == 1
-        fork_game_trend_scan.run(db, SUBJECT, root)
-        return _page(path, root)
-
-    def game(time, opponent, tag=""):
-        return f'''[Event "Synthetic"]
+def game(time, opponent, tag=""):
+    return f'''[Event "Synthetic"]
 [White "{SUBJECT}"]
 [Black "{opponent}"]
 {tag}[UTCDate "2025.01.01"]
@@ -129,6 +123,13 @@ def _games(db, path, root, patch):
 
 2. Nc7+ 1-0
 '''
+
+
+def _games(db, path, root, patch):
+    def scanned(pgn):
+        assert ingest_pgn(db, pgn)["games"] == 1
+        fork_game_trend_scan.run(db, SUBJECT, root)
+        return _page(path, root)
 
     # A tie, an earlier game, missing seconds, a cross-route provider copy,
     # then the exact original replay with a new date and no provider tag.
