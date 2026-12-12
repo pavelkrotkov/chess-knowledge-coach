@@ -2,7 +2,7 @@
 {% block title %}Matched knight-fork practice - Chess coach{% endblock %}
 {% block content %}
 <h2>Matched knight-fork practice over time</h2>
-<p>These first encounters are pattern-cued puzzle assessments. Matching uses the recorded corpus and proof versions, knight and target roles, phase, and puzzle difficulty bands. Puzzle ratings describe the positions. Practice is separate from your games. This report uses the most recent 200 current-corpus fork sessions. First encounters are checked against all recorded practice.</p>
+<p>These first encounters are pattern-cued puzzle assessments. Matching uses the recorded corpus and proof versions, knight and target roles, phase, and puzzle difficulty bands. Puzzle ratings describe the positions. Practice is separate from your games. This comparison uses the most recent 200 current-corpus fork sessions. First encounters are checked against all recorded practice.</p>
 {% if report.window_limited %}<p>Older fork sessions fall outside this report's 200-session window and remain available in prior assessments.</p>{% endif %}
 {% if report.status == "incomplete" %}
 <p>The bounded selection or source checks were incomplete, so a direction is unavailable.</p>
@@ -15,18 +15,24 @@
 {% for label, s in (("Earlier sample", report.earlier), ("Recent sample", report.recent)) %}
 <h3>{{ label }}</h3>
 <p>From {{ s.start }} to {{ s.end }}, this sample includes {{ s.size }} assessments. It has {{ s.counts.get("correct", 0) }} verified correct, {{ s.counts.get("incorrect", 0) }} verified misses, {{ s.counts.get("unresolved", 0) }} unresolved, {{ s.counts.get("pending", 0) }} pending, {{ s.counts.get("incomplete", 0) }} in progress, and {{ s.counts.get("stale", 0) }} stale or unavailable. {{ s.assisted }} were assisted, and {{ s.assistance_unknown }} have assistance unavailable. Assistance can overlap outcome counts.</p>
+{% if s.counts.get("not_held_out") %}
+<p>{{ s.counts.not_held_out }} excluded from the outcome counts. The first-encounter check found prior exposure or could not verify exposure history.</p>
+{% endif %}
 {% if s.total %}<p>The unassisted attempts include {{ s.unassisted.get("correct", 0) }} verified correct, {{ s.unassisted.get("incorrect", 0) }} verified misses, and {{ s.unassisted.get("unresolved", 0) }} unresolved. Among these {{ s.total }} completed attempts, the correct share is between {{ "%.1f"|format(100 * s.low / s.total) }}% and {{ "%.1f"|format(100 * s.high / s.total) }}%, depending on unresolved outcomes.</p>{% endif %}
-<details><summary>Open {{ label|lower }} attempts</summary><ul>{% for entry in s["items"] %}<li><a href="{{ url_for('unified_practice.show_page', attempt=entry.attempt_id) }}">{{ entry.started_at }}</a> · {{ entry.status }}</li>{% endfor %}</ul></details>
+<details><summary>Open {{ label|lower }} attempts</summary><ul>{% for entry in s["items"] %}<li><a href="{{ url_for('unified_practice.show_page', attempt=entry.attempt_id) }}">{{ entry.started_at }}</a> · {% if entry.status == "not_held_out" %}Excluded · {% if entry.eligibility_reason == "provided" %}position already provided{% elif entry.eligibility_reason == "publication_time_unknown" %}publication time unknown{% else %}exposure coverage unavailable{% endif %}{% else %}{{ entry.status }}{% endif %}</li>{% endfor %}</ul></details>
 {% endfor %}
 {% if report.direction %}<p>The possible correct shares are {{ report.direction }} in the recent sample than in the earlier sample. These ranges describe the selected attempts and account for unresolved moves. They do not establish a cause or a change in game play.</p>{% else %}<p>A direction is withheld because the bounds overlap, fewer than five unassisted outcomes are available in a sample, or a selected attempt is still pending, in progress, or unavailable. These ranges describe the selected attempts and account for unresolved moves. They do not establish a cause or a change in game play.</p>{% endif %}
 {% endif %}
+{% include "_fork_repeat.html" %}
 <h3>Independent knight-fork game windows</h3>
 <p>Game observations and practice assessments are separate. Their timing does not establish a training effect.</p>
 {% if games %}
+{% if games.selection_complete is sameas false %}<p>Game selection is incomplete or unavailable.</p>{% endif %}
+{% if games.coverage %}<p>Game selection excluded {{ games.duplicates }} duplicate and {{ games.unavailable }} unavailable records. At least {{ games.coverage.unknown_time_lower_bound }} records lack a verified start. At least {{ games.coverage.unknown_ownership_global_lower_bound }} have uncertain ownership or timing. {{ games.coverage.candidate_recheck_failed }} failed rechecking.</p>{% endif %}
 {% if games.historical %}<p>Historical game sample through {{ games.through }}; newer games are pending and the separate miss comparison is unavailable.</p>{% endif %}
 {% if not games.comparison %}<p>The checked game comparison is pending or unavailable.</p>{% elif not games.comparison.qualified %}<p>The game comparison does not meet its source, time-control, analysis or coverage gates.</p>{% endif %}
 {% for label, sample, comparison in (("Earlier", games.earlier, games.comparison.earlier if games.comparison else none), ("More recent", games.newer, games.comparison.newer if games.comparison else none)) %}
-<p>{{ label }}: {{ sample.games }} games, {{ sample.oldest or "date unavailable" }} to {{ sample.newest or "date unavailable" }}; {{ sample.scanned }} of {{ sample.eligible }} turns checked, {{ sample.unchecked }} pending, {{ sample.unknown }} unavailable or timed out, {{ sample.unresolved }} unresolved, and {{ sample.opportunities }} proved opportunities. {{ sample.unresolved_roots }} turns had unproved fork candidates, which can overlap the proved totals.</p>
+<p>{{ label }}: {{ sample.games }} games, {{ sample.oldest or "date unavailable" }} to {{ sample.newest or "date unavailable" }}; {{ sample.scanned }} of {{ sample.eligible }} turns checked, {{ sample.unchecked }} pending, {{ sample.unknown }} unavailable or timed out, {{ sample.unresolved }} unresolved, and {{ sample.opportunities }} proved {{ "opportunity" if sample.opportunities == 1 else "opportunities" }}. {{ sample.unresolved_roots }} turns had unproved fork candidates, which can overlap the proved totals.</p>
 {% if comparison %}<p>Of {{ comparison.opportunities }} comparison opportunities, {{ comparison.played }} played a proved fork, {{ comparison.miss }} were verified misses, {{ comparison.unresolved }} remain unresolved and {{ comparison.pending }} are pending. {{ comparison.uncertain }} additional turns had unproved candidates.</p>{% endif %}
 {% endfor %}
 {% else %}<p>Cached fork game windows are pending or unavailable.</p>{% endif %}

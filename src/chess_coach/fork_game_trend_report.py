@@ -20,6 +20,11 @@ def _selected(db, learner, path, check, as_of):
     return choose(db, learner, state, check=check, as_of=as_of)
 
 
+def _checked_ids(state):
+    # Retain even the records dropped during deduplication for identity vetoes.
+    return [key for key, _ in state["checked"]]
+
+
 def report(db, learner, root, *, check=None, as_of=None):
     try:
         path = location(db, root)
@@ -43,6 +48,7 @@ def report(db, learner, root, *, check=None, as_of=None):
             return None
         return {
             "historical": historical,
+            "checked_ids": _checked_ids(state),
             "boundary": len(games) > 40,
             "boundary_id": boundary_id(games),
             "comparable": reason is None,

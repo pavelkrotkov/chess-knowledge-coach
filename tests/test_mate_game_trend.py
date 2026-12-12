@@ -1927,6 +1927,23 @@ def test_short_mate_background_samples_resume_and_detect_changes(tmp_path, monke
         )
     assert b"50.0% across 20 resolved opportunities" in page.data
     assert b"47.4% across 19 resolved opportunities" in page.data
+    assert b"Awaiting" not in page.data and b"await comparison" not in page.data
+    for position in current["comparison"]["newer"]["examples"]:
+        assert page.data.count(f'/decisions/{position}"'.encode()) == 1
+    progress = app.test_client().get(
+        "/plan/forks/progress",
+        base_url="https://coach.invalid",
+        headers={"Tailscale-User-Login": "fixture"},
+    )
+    assert progress.status_code == 200
+    assert (
+        b"19 comparison opportunities, 10 played a proved fork, 9 were verified misses"
+        in progress.data
+    )
+    assert (
+        b"20 comparison opportunities, 10 played a proved fork, 10 were verified misses"
+        in progress.data
+    )
     assert b"One practiced fork context" in page.data and b"proved knight fork" in page.data
     assert b"of 20 independent games" in page.data and b"fixture_a" not in page.data
     assert matched.connection.total_changes == before_profile
