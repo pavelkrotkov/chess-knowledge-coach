@@ -2,7 +2,9 @@
 {% block content %}
 <h2>Daily plan</h2>
 {% if plan and plan.scan %}{% for check in plan.scan.defense_checks %}
-<p>Fork defense {{ loop.index }} needs another history check. <a href="{{ url_for('unified_practice.check_defense', key=check.key, cursor=check.cursor) }}">Continue checking defense history</a></p>
+{% if check.attempt %}
+{% with item=check %}{% include "defense_offer.html" %}{% endwith %}
+{% else %}<p>Fork defense {{ loop.index }} needs another history check. <a href="{{ url_for('unified_practice.check_defense', key=check.key, cursor=check.cursor) }}">Continue checking defense history</a></p>{% endif %}
 {% endfor %}{% endif %}
 <form method="get" action="{{ url_for('views.plan') }}">
 {% if request.args.get('limit') %}<input type="hidden" name="limit" value="{{ request.args.get('limit') }}">{% endif %}

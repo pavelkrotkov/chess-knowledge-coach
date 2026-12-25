@@ -12,13 +12,10 @@ from tests.test_fork_defense_pipeline import LEARNER
 from tests.test_objective_fork_defense import begin, fixture
 
 
-def test_duplicate_worker_call_keeps_one_immutable_result(monkeypatch):
+def _duplicate_worker_call(monkeypatch):
     from chess_coach.unified_sessions import start
     from chess_coach.unified_training_complete import complete
-    from tests.fork_defense_history import displaced, long_history, paged, reviewed_links, shared
-    from tests.fork_defense_listing import history_work, mixed_page, rehearsal_links
-    from tests.fork_defense_mastery import direct_replacement, source_replacement, source_review
-    from tests.fork_defense_schedule import controls, count, round_trip, setup, stale
+    from tests.fork_defense_schedule import count
     from tests.test_objective_fork_defense import VERSION
 
     monkeypatch.setattr("chess_coach.analysis_transaction.TemporaryFile", lambda **kw: StringIO())
@@ -45,6 +42,25 @@ def test_duplicate_worker_call_keeps_one_immutable_result(monkeypatch):
     assert count(db, "evidence_mappings") == 2
     db.close()
 
+
+def test_duplicate_worker_call_keeps_one_immutable_result(monkeypatch):
+    from tests.fork_defense_daily import (
+        daily_default,
+        daily_rejected,
+        daily_superseded,
+        daily_timed,
+    )
+    from tests.fork_defense_history import displaced, long_history, paged, reviewed_links, shared
+    from tests.fork_defense_listing import history_work, mixed_page, rehearsal_links
+    from tests.fork_defense_mastery import direct_replacement, source_replacement, source_review
+    from tests.fork_defense_schedule import controls, round_trip, setup, stale
+
+    # Restore the worker's fake engine before creating any browser fixtures.
+    with monkeypatch.context() as patch:
+        _duplicate_worker_call(patch)
+
+    # Each workflow opens the same named in-memory database. Close its last
+    # connection and restore the clock before the next workflow uses that name.
     for workflow in (
         round_trip,
         controls,
@@ -60,6 +76,10 @@ def test_duplicate_worker_call_keeps_one_immutable_result(monkeypatch):
         source_review,
         source_replacement,
         direct_replacement,
+        daily_default,
+        daily_timed,
+        daily_superseded,
+        daily_rejected,
     ):
         with monkeypatch.context() as patch:
             try:
