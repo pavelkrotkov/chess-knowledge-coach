@@ -1025,11 +1025,11 @@ def test_unfamiliar_capture_assessment_browser_and_currentness(tmp_path, monkeyp
     check_db.close()
     attempt = token(shown, "attempt")
 
-    def daily_attempt():
+    def capture_focus_page():
         with monkeypatch.context() as patch:
             patch.setattr("chess_coach.web_protection_plan.report", lambda *_: None)
             patch.setattr("chess_coach.web_protection_plan.fork_recommendation", lambda *_: None)
-            return client.get("/plan", base_url="https://coach.invalid", headers=headers)
+            return client.get("/plan/next-focus", base_url="https://coach.invalid", headers=headers)
 
     def focus_page(protection_games=2, *, unavailable=False, capture_unavailable=False):
         from chess_coach.tactical_course_budget import PreviewUnavailable
@@ -1077,7 +1077,7 @@ def test_unfamiliar_capture_assessment_browser_and_currentness(tmp_path, monkeyp
             return client.get("/plan/next-focus", base_url="https://coach.invalid", headers=headers)
 
     if mode == "correct":
-        assert b"Continue your capture assessment" in daily_attempt().data
+        assert b"Continue your capture assessment" in capture_focus_page().data
         initial_focus = focus_page()
         assert b"Next focus: find captures" in initial_focus.data
         assert b"Some candidates were not checked" in initial_focus.data
@@ -1119,7 +1119,7 @@ def test_unfamiliar_capture_assessment_browser_and_currentness(tmp_path, monkeyp
     )
     assert b"Verification is queued" in pending.data
     if mode == "correct":
-        assert b"Check your capture assessment status" in daily_attempt().data
+        assert b"Check your capture assessment status" in capture_focus_page().data
     pending_page = client.get("/plan/captures", base_url="https://coach.invalid", headers=headers)
     assert b"awaiting verification" in pending_page.data
     history_page = client.get(
@@ -1331,21 +1331,21 @@ def test_unfamiliar_capture_assessment_browser_and_currentness(tmp_path, monkeyp
         "tampered": b"bounded capture objective is verified",
     }
     assert text[mode] in finished.data
-    daily = daily_attempt()
-    assert daily.status_code == 200
+    focus = capture_focus_page()
+    assert focus.status_code == 200
     assert (
-        b"Find a verified unfamiliar capture with matching comparison context" in daily.data
+        b"Find a verified unfamiliar capture with matching comparison context" in focus.data
     ) == (mode == "correct")
-    assert (b"Find another verified unfamiliar capture of this pattern" in daily.data) == (
+    assert (b"Find another verified unfamiliar capture of this pattern" in focus.data) == (
         mode == "correct"
     )
-    assert (b"find a fresh verified assessment of this pattern" in daily.data) == (
+    assert (b"find a fresh verified assessment of this pattern" in focus.data) == (
         mode == "incorrect"
     )
     if mode in {"assisted", "unresolved"}:
-        assert b"does not advance this recommendation" in daily.data
+        assert b"does not advance this recommendation" in focus.data
     if mode == "tampered":
-        assert b"latest assessment could not be checked" in daily.data
+        assert b"latest assessment could not be checked" in focus.data
     adaptive = client.get("/plan/captures", base_url="https://coach.invalid", headers=headers)
     adaptive_text = {
         "correct": b"first move was verified without a hint or reveal",
@@ -2649,49 +2649,13 @@ def test_capture_plan_uses_independent_current_sources_and_is_lazy(tmp_path, mon
         )
         scheduled = client.get("/plan", base_url="https://coach.invalid", headers=headers)
     assert scheduled.data.index(b"Fixture scheduled review") < scheduled.data.index(
-        b"<h3>Capture practice</h3>"
-    )
-    assert scheduled.data.index(b"Fixture scheduled review") < scheduled.data.index(
-        b"Check your next non-mate practice focus"
-    )
-    assert scheduled.data.index(b"<h3>Capture practice</h3>") < scheduled.data.index(
         b"Fixture new puzzle"
     )
-    assert scheduled.data.count(b"<h3>Capture practice</h3>") == 1
+    assert b'href="/plan/next-focus"' in scheduled.data
+    assert b"<h3>Capture practice</h3>" not in scheduled.data
     assert b"cursor=fixture-cursor" in scheduled.data
     assert b"Check your next non-mate practice focus" not in continuation.data
 
-    # Incomplete or full due coverage never triggers the added source check.
-    from chess_coach.plan_page_focus import room_after_due as _room_after_due
-
-    due = {
-        "objective": "Due",
-        "kind": "due",
-        "reason": "",
-        "due": None,
-        "corpus_version": "legacy",
-        "puzzle_id": "fixture",
-    }
-    assert not _room_after_due({"scan": {"due_incomplete": True}, "items": [due]})
-    assert not _room_after_due({"scan": {"due_incomplete": False}, "items": [due] * 10})
-    with monkeypatch.context() as patch:
-        patch.setattr("chess_coach.plan_page.current_focus", forbidden)
-        for result in (
-            {"scan": {"due_incomplete": True}, "items": [due]},
-            {"scan": {"due_incomplete": False}, "items": [due] * 10},
-        ):
-            page_data = {
-                **result,
-                "evidence": {"state": "fixture"},
-                "corpus_status": "fixture",
-                "diagnostic": None,
-                "next_cursor": None,
-            }
-            patch.setattr(
-                "chess_coach.web_views.daily_plan", lambda *_, page_data=page_data, **_k: page_data
-            )
-            page = client.get("/plan", base_url="https://coach.invalid", headers=headers)
-            assert page.status_code == 200 and b"<h3>Capture practice</h3>" not in page.data
     from chess_coach.tactical_course_budget import PreviewUnavailable
 
     with monkeypatch.context() as patch:
