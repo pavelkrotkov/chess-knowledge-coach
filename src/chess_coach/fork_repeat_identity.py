@@ -27,60 +27,107 @@ def bounded_game(db, game_id):
     return game
 
 
+# Restrict provider claims to complete game paths. An unknown endpoint
+# could be another spelling of a checked game, even if its first component
+# looks like an ID. Match the host without folding the captured game ID.
+_HOST = r"(?i:(?:https?://|//)?(?:www[.])?)"
+_LICHESS_ID = r"[a-zA-Z0-9]{8}(?:[a-zA-Z0-9]{4})?"
+_LICHESS = re.compile(
+    _HOST
+    + r"(?i:lichess[.]org/(?!analysis(?:[/?#]|$))(?:game/export/|embed/)?)"
+    + f"({_LICHESS_ID})"
+    + r"(?:/(?:white|black))?/?(?:[?#].*)?"
+)
+_CHESS_COM = re.compile(
+    _HOST + r"(?i:chess[.]com/(?:analysis/)?(?:game/(?:live|daily)|live/game)/)"
+    r"([0-9]+)/?(?:[?#].*)?"
+)
+
+
 def _linked_ids(value):
-    # Preserve the literal token too. A provider ID can arrive as a URL
-    # even in GameId, or as a bare token in Site or Link.
-    links = re.findall(r"(?i:lichess[.]org/(?:game/export/)?)([a-zA-Z0-9]{6,})", value)
-    links += re.findall(
-        r"(?i:chess[.]com/(?:analysis/)?(?:game/(?:live|daily)|live/game)/)([0-9]+)", value
-    )
-    if links:
-        return set(links)
+    if match := _LICHESS.fullmatch(value):
+        return {("lichess", match[1])}
+    if match := _CHESS_COM.fullmatch(value):
+        return {("chess.com", match[1])}
+    # A plain site label such as "Chess.com" can accompany a valid Link.
+    # Only unrecognized paths or extra URL components make it ambiguous.
+    if re.search(r"(?:lichess[.]org|chess[.]com)(?:[.:?#]|/.)", value, re.I):
+        raise ValueError("ambiguous provider game path")
     # Preserve an opaque game URL literally when the provider is unknown.
     if re.match(r"https?://[^/]+/[^/?#]", value, re.I):
-        return {value}
-    if re.fullmatch(r"[a-zA-Z0-9]{8}(?:[a-zA-Z0-9]{4})?|[0-9]+", value):
-        return {value}
+        return {(None, value)}
+    if re.fullmatch(rf"{_LICHESS_ID}|[0-9]+", value):
+        return {(None, value)}
     return set()
 
 
-def _canonical(value):
-    # Lichess player links add four characters to the case-sensitive game ID.
-    if re.fullmatch(r"[a-zA-Z0-9]{12}", value):
-        return value[:8]
-    return value
+def _chess_ids(claims):
+    # Equal digits cannot reconcile two explicit providers. Only a bare
+    # duplicate can inherit the meaning of a complete Chess.com ID.
+    providers = {provider for provider, _ in claims if provider}
+    if len(providers) > 1:
+        raise ValueError("conflicting game providers")
+    return {value for provider, value in claims if provider == "chess.com"}
+
+
+def _canonical(claims):
+    chess_ids = _chess_ids(claims)
+    values = {value for _, value in claims}
+    canonical = chess_ids | {
+        value[:8] if re.fullmatch(r"[a-zA-Z0-9]{12}", value) else value
+        for value in values - chess_ids
+    }
+    if len(canonical) > 1:
+        raise ValueError("conflicting game identities")
+    # Retain full tokens too, so an unresolved bare ID still vetoes a replay.
+    return values | canonical
 
 
 def _headers(game):
-    tags = re.findall(r'(?mi)^[ \t]*\[(GameId|Site|Link|UTCDate|UTCTime)\s+"([^"]*)"', game["pgn"])
+    # Raw imports can preserve the UTF-8 signature before the first tag.
+    pgn = game["pgn"].lstrip("\ufeff")
+    tags = re.findall(r'(?mi)^[ \t]*\[(GameId|Site|Link|UTCDate|UTCTime)\s+"([^"]*)"', pgn)
     headers = {key.lower(): value.strip() for key, value in tags}
     if len(headers) != len(tags):
         raise ValueError("repeated game metadata")
     return headers
 
 
+def _record_ids(source, record):
+    # Only the Lichess importer assigns GameId or the Site fallback as
+    # source_id. Other channels normally store a digest of the raw PGN.
+    if source != "lichess":
+        if re.fullmatch("[a-f0-9]{64}", record):
+            return set()
+        return _linked_ids(record) or {(None, record)}
+
+    # GameId can itself be a URL. Resolve its path before binding the ID,
+    # but never let that URL override the provenance of the saved record.
+    if not record:
+        raise ValueError("empty Lichess record")
+    linked = _linked_ids(record) or {(None, record)}
+    return linked | {("lichess", value) for _, value in linked}
+
+
 def _tokens(game, record):
     headers = _headers(game)
-    values = set()
+    claims = _record_ids(game["source"], record)
     for field in (headers.get("site", ""), headers.get("link", ""), game["site"] or ""):
-        values.update(_linked_ids(field.strip()))
-    # Non-provider imports normally use the raw PGN digest as their record ID.
-    if game["source"] == "lichess" or not re.fullmatch("[a-f0-9]{64}", record):
-        values.update(_linked_ids(record) or {record})
+        claims.update(_linked_ids(field.strip()))
     if token := headers.get("gameid"):
-        values.update(_linked_ids(token) or {token})
-    return values
+        claims.update(_linked_ids(token) or {(None, token)})
+    return claims
 
 
 def _provider(game):
     record = game["source_id"].strip()
-    values = _tokens(game, record)
-    if "/" in game["source"]:
-        values.update(_linked_ids(game["source"]))
-    canonical = {_canonical(value) for value in values}
-    if len(canonical) > 1:
-        raise ValueError("conflicting game identities")
-    return {("provider", value) for value in values | canonical | {record}}
+    claims = _tokens(game, record)
+    # Named imports identify a channel shared by many games. The import
+    # API can also supply the game ID itself here, without a URL or PGN tag.
+    source = game["source"].strip()
+    if source.casefold() not in {"local", "lichess", "chesscom", "chess.com"}:
+        claims.update(_linked_ids(source))
+    return {("provider", value) for value in _canonical(claims) | {record}}
 
 
 def _history(db, subject, game_id):
