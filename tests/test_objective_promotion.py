@@ -108,10 +108,21 @@ def test_imported_source_queues_exemplar_and_resumes_every_defense(tmp_path, mon
     )
     client = app.test_client()
     headers = {"Tailscale-User-Login": "fixture"}
-    assert client.get("/plan", base_url="https://coach.invalid").status_code == 403
+    origin = "https://coach.invalid"
+    assert client.get("/plan", base_url=origin).status_code == 403
+    assert client.get("/plan/promotion", base_url=origin).status_code == 403
+
+    def promotion_page():
+        plan = client.get("/plan", base_url=origin, headers=headers)
+        assert plan.status_code == 200 and b"Start promotion practice" not in plan.data
+        (link,) = re.findall(r'<a href="(/plan/promotion)">', plan.get_data(as_text=True))
+        detail = client.get(link, base_url=origin, headers=headers)
+        assert detail.status_code == 200 and b"Optional promotion practice" in detail.data
+        assert b'href="/plan"' in detail.data
+        return detail
+
     data_version = db.connection.execute("PRAGMA data_version").fetchone()[0]
-    page = client.get("/plan", base_url="https://coach.invalid", headers=headers)
-    assert page.status_code == 200 and b"Optional promotion practice" in page.data
+    page = promotion_page()
     assert b"Play White" in page.data and b"Promote a pawn now" in page.data
     assert db.connection.execute("PRAGMA data_version").fetchone()[0] == data_version
     assert db.connection.execute("SELECT COUNT(*) FROM unified_sessions").fetchone()[0] == 26
@@ -201,7 +212,7 @@ def test_imported_source_queues_exemplar_and_resumes_every_defense(tmp_path, mon
     submit(db, "white", SUBJECT, event_id="root", move="b7a8q")
     assert process(db, SUBJECT)["outcomes"] == {"correct": 1}
     assert recommendation(db, SUBJECT)["key"] == "direct-black"
-    black_page = client.get("/plan", base_url="https://coach.invalid", headers=headers)
+    black_page = promotion_page()
     assert b"Play Black" in black_page.data and b"Promote a pawn now" in black_page.data
     begin(db, "capture-white", "white-again")
     submit(db, "white-again", SUBJECT, event_id="root", move="b7a8q")
@@ -214,7 +225,7 @@ def test_imported_source_queues_exemplar_and_resumes_every_defense(tmp_path, mon
     submit(db, "black", SUBJECT, event_id="root", move="a2a1q")
     assert process(db, SUBJECT)["outcomes"] == {"correct": 1}
     assert recommendation(db, SUBJECT)["key"] == "forced-white"
-    forcing_page = client.get("/plan", base_url="https://coach.invalid", headers=headers)
+    forcing_page = promotion_page()
     assert (
         b"Play White" in forcing_page.data
         and b"Force a promotion within two moves" in forcing_page.data
@@ -264,7 +275,7 @@ def test_imported_source_queues_exemplar_and_resumes_every_defense(tmp_path, mon
             == "objective_verified"
         )
     assert recommendation(db, SUBJECT)["status"] == "complete"
-    complete_page = client.get("/plan", base_url="https://coach.invalid", headers=headers)
+    complete_page = promotion_page()
     assert b"completed the two-color promotion sequence" in complete_page.data
     library = client.get("/library", base_url="https://coach.invalid", headers=headers)
     assert all(

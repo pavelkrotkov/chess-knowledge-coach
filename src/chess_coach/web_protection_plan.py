@@ -5,9 +5,10 @@ import sqlite3
 from flask import Blueprint, current_app, render_template
 
 from .fork_plan_action import recommendation as fork_recommendation
-from .next_focus_select import choose, needs_fork
+from .next_focus_select import choose, needs_fork, repeats_success
 from .objective_protection_contract import VERSION as PROTECTION_VERSION
 from .plan_capture_action import admissible
+from .plan_page import render_promotion
 from .protection_plan import report
 from .protection_plan_history import optional as protection_history
 from .protection_progress_game import report as progress_report
@@ -46,6 +47,11 @@ def progress():
     return render_template("protection_progress.html", report=result, games=games)
 
 
+@protection_plan.get("/plan/promotion")
+def promotion():
+    return render_promotion()
+
+
 @protection_plan.get("/plan/next-focus")
 def next_focus():
     db = database()
@@ -55,6 +61,7 @@ def next_focus():
     return render_template(
         "next_focus.html",
         **context,
+        suggest_promotion=repeats_success(context),
         protection_version=PROTECTION_VERSION,
     )
 
