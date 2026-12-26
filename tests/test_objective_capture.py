@@ -179,6 +179,9 @@ def test_owned_session_immutable_retry_and_stale_review(tmp_path, monkeypatch, v
         missed = complete(db, "miss", LEARNER)
         assert missed["outcome"] == "failure" and missed["rating"] == "again"
         assert complete(db, "miss", LEARNER) == missed
+        from tests.scheduled_review_capture import capture_pair
+
+        capture_pair(db, LEARNER)
         start(
             db,
             attempt_id="older",
@@ -1380,7 +1383,9 @@ def test_unfamiliar_capture_assessment_browser_and_currentness(tmp_path, monkeyp
         from chess_coach.capture_certificate_paths import paths
         from chess_coach.capture_difficulty import eligible
         from chess_coach.curriculum_capture_file_guard import current
+        from tests.scheduled_review_capture import harder as check_harder
 
+        check_harder(adaptive, client, headers, second_attempt, monkeypatch)
         difficulty = eligible(db, LEARNER, "capture", 1, second_attempt)
         assert difficulty["band"] == 1400
         with pytest.raises(ValueError):

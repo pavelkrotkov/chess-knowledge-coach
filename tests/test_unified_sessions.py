@@ -760,6 +760,9 @@ def test_private_browser_starts_and_completes_direct_prompt(tmp_path, capsys, mo
     )
     db.connection.execute("UPDATE puzzle_corpora SET state='ready' WHERE id=?", (corpus,))
     db.connection.commit()
+    from tests.scheduled_review_cases import verify
+
+    verify(db, tmp_path, monkeypatch)
     from chess_coach.cli_parser import build_parser
     from chess_coach.cli_unified_practice import handle_start
 
