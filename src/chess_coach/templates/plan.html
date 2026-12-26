@@ -1,6 +1,11 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>Daily plan</h2>
+{% if plan and plan.scan %}{% for check in plan.scan.defense_checks %}
+{% if check.attempt %}
+{% with item=check %}{% include "defense_offer.html" %}{% endwith %}
+{% else %}<p>Fork defense {{ loop.index }} needs another history check. <a href="{{ url_for('unified_practice.check_defense', key=check.key, cursor=check.cursor) }}">Continue checking defense history</a></p>{% endif %}
+{% endfor %}{% endif %}
 <form method="get" action="{{ url_for('views.plan') }}">
 {% if request.args.get('limit') %}<input type="hidden" name="limit" value="{{ request.args.get('limit') }}">{% endif %}
 {% if plan and plan.opening_context %}<input type="hidden" name="opening_token" value="{{ plan.opening_context.token }}">{% endif %}
@@ -61,6 +66,6 @@
 {% if not request.args.get("cursor") and not plan.window %}<p><a href="{{ url_for('protection_plan.promotion') }}">Open optional promotion practice</a></p>{% endif %}
 {% if plan.diagnostic %}<p role="alert">{{ plan.diagnostic }}</p>{% endif %}
 {% if plan.next_cursor %}<p>More checks are needed: {{ plan.continuation_reason }}. <a href="{{ url_for('views.plan', cursor=plan.next_cursor, limit=request.args.get('limit'), opening_token=plan.opening_context.token if plan.opening_context else none) }}">Continue plan</a>
-</p>{% elif not plan["items"] %}<p>Import the configured puzzle corpus or return when a review is due.</p>{% endif %}
+</p>{% elif not plan["items"] and not (plan.scan and plan.scan.defense_checks) %}<p>Import the configured puzzle corpus or return when a review is due.</p>{% endif %}
 {% endif %}
 {% endblock %}

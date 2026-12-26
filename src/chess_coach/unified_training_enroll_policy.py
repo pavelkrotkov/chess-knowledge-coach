@@ -1,6 +1,8 @@
 """Select only the explicitly qualified learning policies."""
 
 from .unified_corpus_mate import GOAL, is_source
+from .unified_defense_schedule import SOURCE as DEFENSE_SOURCE
+from .unified_defense_schedule import is_source as defense_source
 from .unified_training_canonical_promotion import FORCED_SOURCE, is_forced_source
 from .unified_training_canonical_promotion import SOURCE as CANONICAL_SOURCE
 from .unified_training_canonical_promotion import is_source as canonical_source
@@ -31,6 +33,8 @@ def _owned_policy(row):
         return PUBLIC_SOURCE, "mate_in_one"
     if capture_source(row):
         return CAPTURE_SOURCE, "hanging_piece"
+    if defense_source(row):
+        return DEFENSE_SOURCE, "fork"
     if fork_source(row):
         return FORK_SOURCE, "fork"
     raise ValueError("new qualified training is unavailable")

@@ -11,12 +11,15 @@ def deep_for_position(db, position_id, learner, board, played, *, _history=None)
     if key is None:
         return None
     job = db.connection.execute(
-        """SELECT j.*, s.game_id FROM deep_analysis_current c
+        """SELECT j.*, s.game_id FROM positions p
+        CROSS JOIN deep_selection_current sc ON sc.game_id=p.game_id AND sc.learner_key=?
+        JOIN deep_selection_runs s ON s.id=sc.selection_id
+            AND s.game_id=sc.game_id AND s.learner_key=sc.learner_key
+        CROSS JOIN deep_analysis_current c ON c.selection_id=sc.selection_id AND c.position_id=p.id
         JOIN deep_analysis_jobs j ON j.id=c.job_id
-        JOIN deep_selection_runs s ON s.id=j.selection_id
-        JOIN deep_selection_current sc ON sc.selection_id=s.id
-        WHERE c.position_id=? AND s.learner_key=? ORDER BY j.id DESC LIMIT 1""",
-        (position_id, key),
+            AND j.selection_id=c.selection_id AND j.position_id=c.position_id
+        WHERE p.id=?""",
+        (key, position_id),
     ).fetchone()
     if job is None:
         return None

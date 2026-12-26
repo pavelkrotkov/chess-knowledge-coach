@@ -5,7 +5,7 @@ import json
 from .learner_identity import normalize_identity
 from .objective_current import current
 from .objective_fork_defense_budget import BudgetExceeded
-from .objective_fork_defense_publication import current_existing
+from .objective_fork_defense_publication import current_existing, finish
 from .objective_pin_prevent_budget import BudgetExceeded as PinBudgetExceeded
 from .objective_pin_prevent_publication import current_existing as pin_current_existing
 from .objective_verify import unresolved
@@ -21,8 +21,11 @@ def publish(db, request, result):
             existing = pin_current_existing(db, request, existing)
             db.connection.commit()
             return existing
+        # Keep the verified session and prefix within this transaction. Defense
+        # learning can then share the final source check with result publication.
+        checked = None
         try:
-            current(db, request)
+            checked = current(db, request)
         except PinBudgetExceeded:
             result = unresolved(request, "pin_proof_budget_exhausted")
         except BudgetExceeded:
@@ -30,6 +33,8 @@ def publish(db, request, result):
         except (ValueError, KeyError, TypeError, IndexError):
             result = unresolved(request, "source_unavailable")
         _insert(db, request, result)
+        if checked is not None:
+            finish(db, request, result, checked)
         db.connection.commit()
         return result
     except BaseException:

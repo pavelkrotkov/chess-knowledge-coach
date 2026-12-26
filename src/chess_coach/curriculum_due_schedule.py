@@ -5,9 +5,18 @@ from typing import TypeGuard
 from .curriculum_due_window import eligible_again
 from .curriculum_schedule import due_schedule_page
 from .db import Database
+from .objective_fork_defense_contract import VERSION as DEFENSE_VERSION
 
 
 def check_schedule(db: Database, state: dict, candidate: dict, scan: dict) -> str | None:
+    # Defense cards have independent schedules. Exact due and outstanding
+    # checks already ran. Deduplicate only actionable defenses in due order.
+    if (
+        candidate.get("source_type") == "own-game"
+        and candidate.get("source_version") == DEFENSE_VERSION
+    ):
+        state["scheduled_best"] = candidate["item_id"]
+        return None
     budget = state["scan_limit"] - scan["scheduled_examined"]
     best, after, more, count, unavailable = due_schedule_page(
         db,

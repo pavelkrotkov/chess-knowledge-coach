@@ -38,27 +38,34 @@ def _lifecycle(row: Row) -> str:
     return row["run_status"] or "unknown"
 
 
-def _summary(row: Row) -> dict:
-    context = decode(row["context_json"])
+def review_identity(row: Row) -> dict:
+    # Retirement projects only these policy inputs. Keep payload decoding in _summary.
     return {
         "id": row["id"],
         "position_id": row["position_id"],
-        "game_id": row["game_id"],
-        "ply": row["ply"],
-        "position_fen": row["position_fen"],
-        "decision_fen": decision_fen(context),
         "subject": row["subject"],
         "skill": row["skill"],
         "operation": row["operation"],
         "outcome": row["outcome"],
-        "confidence": row["confidence"],
-        "source_facts": decode(row["source_facts_json"]),
-        "source_provenance": row["source_provenance"],
         "mapper_version": row["mapper_version"],
         "mapping_producer": row["mapping_producer"],
         "mapping_run_id": row["mapping_run_id"],
         "lifecycle_status": _lifecycle(row),
         "review_status": _status(row),
+    }
+
+
+def _summary(row: Row) -> dict:
+    context = decode(row["context_json"])
+    return {
+        **review_identity(row),
+        "game_id": row["game_id"],
+        "ply": row["ply"],
+        "position_fen": row["position_fen"],
+        "decision_fen": decision_fen(context),
+        "confidence": row["confidence"],
+        "source_facts": decode(row["source_facts_json"]),
+        "source_provenance": row["source_provenance"],
         "legacy_validation": legacy_validation(row["legacy_validated"]),
         "review_actor": row["review_actor"],
         "reviewed_at": row["review_time"],
