@@ -20,6 +20,31 @@ def review_item_in_transaction(
 ) -> dict[str, object]:
     if not db.connection.in_transaction:
         raise RuntimeError("scheduling requires a transaction")
+    from .unified_training_owned_fork import SOURCE
+
+    # Check after acquiring the write transaction, including for nested manual
+    # reviews. An execution grade belongs to the same commit as its receipt.
+    if db.connection.execute(
+        """SELECT 1 FROM training_items WHERE id=? AND source_type=?
+        AND skill='fork' AND operation='execute'""",
+        (item_id, SOURCE),
+    ).fetchone():
+        raise ValueError("Complete the scheduled fork through its verified practice attempt.")
+    return _apply_review(
+        db, item_id, rating, elapsed_seconds=elapsed_seconds, reviewed_at=reviewed_at
+    )
+
+
+def _apply_review(
+    db: Database,
+    item_id: int,
+    rating: str,
+    *,
+    elapsed_seconds: int | None = None,
+    reviewed_at: datetime | None = None,
+) -> dict[str, object]:
+    if not db.connection.in_transaction:
+        raise RuntimeError("scheduling requires a transaction")
     if rating not in RATINGS:
         raise ValueError("rating must be again, hard, good, or easy")
     duration = duration_ms(elapsed_seconds)

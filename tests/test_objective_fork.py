@@ -259,6 +259,7 @@ def _fork_learning_workflow(db, evidence, client, headers, monkeypatch):
             "version": MISS_VERSION,
             "key": str(evidence),
             "training": "1",
+            "snapshot": token(library, "snapshot"),
         },
     )
     assert posted.status_code == 303
@@ -295,11 +296,11 @@ def _fork_learning_workflow(db, evidence, client, headers, monkeypatch):
         ).fetchone()[0]
         == 0
     )
-    db.connection.execute(
-        "UPDATE training_items SET due='2000-01-01T00:00:00+00:00' WHERE id=?",
-        (receipt["item_id"],),
-    )
-    db.connection.commit()
+    from datetime import datetime
+
+    from tests.fork_execution_offers import at_due, resume_miss
+
+    clock = at_due(monkeypatch, receipt)
     plan = client.get("/plan", base_url=base, headers=headers)
     assert b"Execute the named fork." in plan.data
     assert (f'name="item_id" value="{receipt["item_id"]}"').encode() in plan.data
@@ -314,6 +315,7 @@ def _fork_learning_workflow(db, evidence, client, headers, monkeypatch):
             "key": str(evidence),
             "training": "1",
             "item_id": str(receipt["item_id"]),
+            "snapshot": token(plan, "snapshot"),
         },
     )
     assert reopened.status_code == 303
@@ -327,11 +329,14 @@ def _fork_learning_workflow(db, evidence, client, headers, monkeypatch):
         key=str(evidence),
         training=True,
     )
-    start(db, attempt_id="fork-learning-miss", **source)
-    submit(db, "fork-learning-miss", SUBJECT, event_id="answer", move="e7d6")
+    resumed_id = resume_miss(db, resumed, source)
+    submit(db, resumed_id, SUBJECT, event_id="answer", move="e7d6")
     assert process(db, SUBJECT)["outcomes"] == {"incorrect": 1}
-    missed = show(db, "fork-learning-miss", SUBJECT)["learning"]
+    missed = show(db, resumed_id, SUBJECT)["learning"]
     assert missed["outcome"] == "failure" and missed["rating"] == "again"
+    with pytest.raises(ValueError, match="not due"):
+        start(db, attempt_id="early", **source)
+    clock.at = datetime.fromisoformat(missed["due"])
     start(db, attempt_id="fork-learning-assisted", **source)
     previous = tuple(
         db.connection.execute(
@@ -1060,6 +1065,8 @@ def _window_fields(form_text, names):
     import html
 
     values = {}
+    if 'name="version" value="' + MISS_VERSION + '"' in form_text:
+        names = (*names, "snapshot")
     for name in names:
         match = re.search(r'name="' + name + r'" value="([^"]*)"', form_text)
         assert match is not None
@@ -2660,17 +2667,14 @@ def _daily_fork_workflow(tmp_path, monkeypatch, caplog):
     capture_learning = show(db, "mixed-capture", SUBJECT)["learning"]
     assert capture_learning["outcome"] == "success"
 
+    from tests.fork_execution_offers import current_offer
+
+    current = current_offer(client, headers, fork)
     posted = client.post(
         "/unified/start",
         base_url="https://coach.invalid",
         headers=headers | {"Origin": "https://coach.invalid"},
-        data={
-            "csrf": token(page, "csrf"),
-            "source_type": "own-game",
-            "version": MISS_VERSION,
-            "key": fork["source_key"],
-            "training": "1",
-        },
+        data=current,
     )
     assert posted.status_code == 303
     attempt = posted.location.rstrip("/").rsplit("/", 1)[-1]
@@ -2685,13 +2689,7 @@ def _daily_fork_workflow(tmp_path, monkeypatch, caplog):
         "/unified/start",
         base_url="https://coach.invalid",
         headers=headers | {"Origin": "https://coach.invalid"},
-        data={
-            "csrf": token(page, "csrf"),
-            "source_type": "own-game",
-            "version": MISS_VERSION,
-            "key": fork["source_key"],
-            "training": "1",
-        },
+        data=current,
     )
     assert stale.status_code == 400
     _priority_completion_workflow(db, source, material_pgn, monkeypatch)

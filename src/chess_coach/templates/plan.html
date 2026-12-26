@@ -1,7 +1,12 @@
 {% extends "base.html" %}
 {% block content %}
 <h2>Daily plan</h2>
-{% if plan and plan.scan %}{% for check in plan.scan.defense_checks %}
+{% if plan and plan.scan and plan.scan.fork_notice %}
+<p>{{ plan.scan.fork_notice }} <a href="/library?family=fork">Check scheduled forks in the Library</a></p>
+{% endif %}
+{% if plan and plan.scan %}{% for check in plan.scan.fork_attempts %}
+<p><a href="{{ url_for('unified_practice.show_page', attempt=check.attempt) }}">{% if check.action == "resume" %}Resume scheduled fork{% elif check.action == "wait" %}Check queued verification{% else %}Finish learning on the verified fork{% endif %} · Missed fork {{ loop.index }}</a></p>
+{% endfor %}{% for check in plan.scan.defense_checks %}
 {% if check.attempt %}
 {% with item=check %}{% include "defense_offer.html" %}{% endwith %}
 {% else %}<p>Fork defense {{ loop.index }} needs another history check. <a href="{{ url_for('unified_practice.check_defense', key=check.key, cursor=check.cursor) }}">Continue checking defense history</a></p>{% endif %}
@@ -28,6 +33,7 @@
 <input type="hidden" name="csrf" value="{{ csrf }}">
 <input type="hidden" name="cursor" value="{{ plan.window_selection_cursor if plan.window else (plan.plan_selection_cursor if item.unified_training and plan.plan_selection_cursor else request.args.get('cursor', '')) }}">
 <input type="hidden" name="version" value="{{ item.source_version if item.source_type in ['own-game', 'public'] else item.corpus_version }}">
+{% if item.snapshot and item.source_version == "fork-execution-own-v2" %}<input type="hidden" name="snapshot" value="{{ item.snapshot|signed_fork_snapshot }}">{% endif %}
 {% if item.window_offer %}<input type="hidden" name="window_offer" value="{{ item.window_offer }}">{% endif %}
 {% if item.opening_token %}<input type="hidden" name="opening_token" value="{{ item.opening_token }}">{% if plan.window %}<input type="hidden" name="opening_window_cursor" value="{{ plan.window_cursor }}">{% endif %}{% endif %}
 {% if item.prerequisite_token %}<input type="hidden" name="prerequisite_token" value="{{ item.prerequisite_token }}">{% endif %}
@@ -66,6 +72,6 @@
 {% if not request.args.get("cursor") and not plan.window %}<p><a href="{{ url_for('protection_plan.promotion') }}">Open optional promotion practice</a></p>{% endif %}
 {% if plan.diagnostic %}<p role="alert">{{ plan.diagnostic }}</p>{% endif %}
 {% if plan.next_cursor %}<p>More checks are needed: {{ plan.continuation_reason }}. <a href="{{ url_for('views.plan', cursor=plan.next_cursor, limit=request.args.get('limit'), opening_token=plan.opening_context.token if plan.opening_context else none) }}">Continue plan</a>
-</p>{% elif not plan["items"] and not (plan.scan and plan.scan.defense_checks) %}<p>Import the configured puzzle corpus or return when a review is due.</p>{% endif %}
+</p>{% elif not plan["items"] and not (plan.scan and (plan.scan.defense_checks or plan.scan.fork_attempts)) %}<p>Import the configured puzzle corpus or return when a review is due.</p>{% endif %}
 {% endif %}
 {% endblock %}

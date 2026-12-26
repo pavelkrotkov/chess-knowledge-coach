@@ -5,7 +5,7 @@ from datetime import datetime
 
 from . import unified_capture_learning as default_policy
 from .learner_identity import normalize_identity
-from .training_review import review_item_in_transaction
+from .training_review import _apply_review as review_item_in_transaction
 from .training_transaction import training_transaction
 from .unified_session_state import now, session_row
 from .unified_source_current import require_current
@@ -86,9 +86,25 @@ def complete(db, attempt_id, subject, *, event_id=None, policy=default_policy):
         require_current(db, row)
         item, event, fact, assisted, fingerprint = policy.proof(db, row, event_id)
         previous = db.connection.execute(
-            "SELECT request_hash,response_json FROM unified_training_completions WHERE attempt_id=?",
+            "SELECT * FROM unified_training_completions WHERE attempt_id=?",
             (attempt_id,),
         ).fetchone()
+        from . import unified_fork_learning
+
+        # An exact replay remains valid across later review generations.
+        # Both the worker and manual retry must pass this gate before _save.
+        if policy is unified_fork_learning:
+            from .unified_fork_receipt import checked
+            from .unified_fork_schedule import authorize
+
+            if previous:
+                if (previous["event_id"], previous["request_hash"]) != (
+                    event["event_id"],
+                    fingerprint,
+                ):
+                    raise ValueError("fork receipt conflicts with the request")
+                return checked(db, row, item["item_id"], previous)
+            authorize(db, row, "recover")
         if previous:
             if previous["request_hash"] != fingerprint:
                 raise ValueError("completion conflicts with the recorded request")

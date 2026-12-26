@@ -1,0 +1,84 @@
+"""Reconstruct the exact execution card's review generation inside a single snapshot."""
+
+from time import monotonic
+
+from .tactical_course_budget import SLICE_SECONDS
+from .unified_fork_attempt import classify
+from .unified_fork_receipt import timestamp
+
+# Neither table has an item index. Bound the input before filtering as well as
+# the number of proofs. A partial history can never establish exclusivity.
+MAX_ROWS = 65536
+MAX_ATTEMPTS = 256
+
+
+def _coverage(db, creating):
+    for table in ("unified_training_enrollments", "training_attempts"):
+        limit = MAX_ROWS - int(creating)
+        if db.connection.execute(f"SELECT 1 FROM {table} LIMIT 1 OFFSET ?", (limit,)).fetchone():
+            raise ValueError("incomplete fork history")
+
+
+def _generation(db, card, grades):
+    # Every graded receipt validates its unique training_attempt_id, including
+    # the item and review time. Equal counts then rule out unlinked reviews.
+    count = db.connection.execute(
+        "SELECT COUNT(*) FROM training_attempts WHERE item_id=?", (card["id"],)
+    ).fetchone()[0]
+    if count != len(grades):
+        raise ValueError("unlinked fork review")
+    previous = None
+    for grade in sorted(grades, key=lambda entry: entry.started):
+        if previous:
+            _after(previous, grade.started)
+        previous = grade
+    if previous is None:
+        if card["last_review"] is not None:
+            raise ValueError("missing fork review")
+    elif (timestamp(card["last_review"]), timestamp(card["due"])) != (
+        previous.reviewed,
+        previous.due,
+    ):
+        raise ValueError("fork schedule changed")
+    return previous
+
+
+def _after(previous, started):
+    # Clock equality suffices for due, never for settlement. IDs have no
+    # chronological meaning, even when two events share a timestamp.
+    if started <= previous.saved or started < previous.due:
+        raise ValueError("overlapping fork grades")
+
+
+def history(db, card, *, creating=False):
+    until = monotonic() + SLICE_SECONDS
+    _coverage(db, creating)
+    rows = db.connection.execute(
+        "SELECT * FROM unified_training_enrollments WHERE item_id=? LIMIT ?",
+        (card["id"], MAX_ATTEMPTS + 1),
+    ).fetchall()
+    if len(rows) + int(creating) > MAX_ATTEMPTS:
+        raise ValueError("too many fork attempts")
+    grades, active = _collect(db, rows, until)
+    previous = _generation(db, card, grades)
+    if previous and active:
+        _after(previous, timestamp(active[0]["started_at"]))
+    if monotonic() >= until:
+        raise TimeoutError
+    return active, previous
+
+
+def _collect(db, rows, until):
+    grades = []
+    active = None
+    for enrollment in rows:
+        if monotonic() >= until:
+            raise TimeoutError
+        grade, pending = classify(db, enrollment)
+        if grade:
+            grades.append(grade)
+        if pending:
+            if active:
+                raise ValueError("multiple unsettled fork attempts")
+            active = pending
+    return grades, active

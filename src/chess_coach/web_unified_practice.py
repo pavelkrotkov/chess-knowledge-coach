@@ -14,6 +14,7 @@ from flask import (
 from .objective_pawn_continue import append_reply as append_pawn_reply
 from .objective_promotion_continue import append_reply as append_promotion_reply
 from .objective_short_history import append_reply
+from .unified_fork_schedule import ForkUnavailable
 from .unified_session_events import show
 from .unified_sessions import start
 from .web_board import board_rows
@@ -22,8 +23,13 @@ from .web_defense_history import unified_practice
 from .web_opening_launch import options as opening_options
 from .web_opening_launch import start_error
 from .web_practice_history import selected_step, unified_history
+from .web_unified_identity import form_identity, route_identity, unpack
 from .web_unified_training import item_id as training_item_id
+from .web_unified_training import signed_fork_snapshot, snapshot
 from .web_unified_unavailable import unavailable
+
+unified_practice.url_defaults(route_identity)
+unified_practice.app_template_filter()(signed_fork_snapshot)
 
 
 @unified_practice.post("/unified/start")
@@ -32,7 +38,7 @@ def begin():
     try:
         token = request.form.get("prerequisite_token")
         options = {"diagnostic": token} if token else {}
-        start(
+        started = start(
             database(),
             attempt_id=attempt,
             subject=current_app.config["SUBJECT"],
@@ -42,12 +48,16 @@ def begin():
             goal=request.form.get("goal") or None,
             training=request.form.get("training") == "1",
             item_id=training_item_id(),
-            expected_snapshot=request.form.get("snapshot"),
+            expected_snapshot=snapshot(),
             defense_cursor=request.form.get("defense_cursor"),
             window_offer=request.form.get("window_offer") or None,
             **opening_options(),
             **options,
         )
+        # A competing start may already own the card. Redirect to that exact session.
+        attempt = started["attempt_id"]
+    except ForkUnavailable as error:
+        return render_template("error.html", message=str(error)), 400
     except ValueError:
         return start_error()
     session["unified_attempt"] = attempt
@@ -55,7 +65,10 @@ def begin():
 
 
 @unified_practice.get("/unified/<attempt>")
-def show_page(attempt):
+@unified_practice.get("/unified/by-id/<encoded>")
+def show_page(attempt=None, encoded=None):
+    if encoded is not None:
+        attempt = unpack(encoded)
     try:
         state = show(
             database(),
@@ -74,6 +87,7 @@ def show_page(attempt):
     return render_template(
         "unified_practice.html",
         state=state,
+        attempt_field=form_identity(attempt),
         board=board_rows(steps[index]["fen"], state["learner_color"]),
         steps=steps,
         step=index,

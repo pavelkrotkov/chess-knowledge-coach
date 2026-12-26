@@ -29,4 +29,31 @@ def due_candidate(db: Database, row, now: datetime, subject_hash: str, *, scan=N
         if scan is not None:
             scan.setdefault("defense_checks", []).append(candidate["defense_check"])
         return None
+    # Keep the card in prompt deduplication even while it cannot start.
+    # Filtering at the source lookup would also hide it from new-item checks.
+    if _fork_held(db, row, now, scan):
+        return None
     return {**candidate, "kind": "due", "item_id": row["id"], "due": due.isoformat()}
+
+
+def _fork_held(db, row, now, scan):
+    from .unified_fork_schedule import ForkUnavailable, inspect_card
+    from .unified_training_owned_fork import SOURCE
+
+    if row["source_type"] != SOURCE:
+        return False
+    try:
+        active = inspect_card(db, row["id"], as_of=now)
+        if not active:
+            return False
+        if scan is not None:
+            session, action, _ = active
+            scan.setdefault("fork_checks", []).append(
+                (session["subject"], session["attempt_id"], action)
+            )
+        return True
+    except ForkUnavailable as error:
+        message = str(error)
+    if scan is not None:
+        scan["fork_notice"] = message
+    return True

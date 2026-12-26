@@ -43,7 +43,7 @@ def _duplicate_worker_call(monkeypatch):
     db.close()
 
 
-def test_duplicate_worker_call_keeps_one_immutable_result(tmp_path, monkeypatch):
+def test_duplicate_worker_call_keeps_one_immutable_result(monkeypatch, tmp_path):
     from tests.fork_defense_daily import (
         daily_default,
         daily_rejected,
@@ -54,7 +54,12 @@ def test_duplicate_worker_call_keeps_one_immutable_result(tmp_path, monkeypatch)
     from tests.fork_defense_listing import history_work, mixed_page, rehearsal_links
     from tests.fork_defense_mastery import direct_replacement, source_replacement, source_review
     from tests.fork_defense_schedule import controls, round_trip, setup, stale
+    from tests.fork_execution_schedule import journeys
     from tests.scheduled_review_defense import verify
+
+    # Close execution databases and restore the clock before defense setup.
+    with monkeypatch.context() as patch:
+        journeys(tmp_path, patch)
 
     verify(tmp_path, monkeypatch)
 
@@ -96,11 +101,16 @@ def test_duplicate_worker_call_keeps_one_immutable_result(tmp_path, monkeypatch)
                 raise
 
 
-def test_concurrent_workers_publish_one_immutable_result(tmp_path, monkeypatch):
+def test_concurrent_workers_publish_one_immutable_result(tmp_path, monkeypatch, capsys):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier
 
     from chess_coach.db import Database
+    from tests.fork_execution_schedule import overlap
+
+    # The racing starts use their own connections and a separate source.
+    with monkeypatch.context() as patch:
+        overlap(tmp_path, patch, capsys)
 
     path = tmp_path / "concurrent.sqlite"
     db, evidence = fixture(path, monkeypatch)
