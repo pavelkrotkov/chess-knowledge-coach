@@ -31,7 +31,8 @@ def report(db, subject):
                 ("analysis",),
             ).fetchall()
         )
-        lessons = rank(db, learner, groups, history)
+        lessons = rank(db, learner, groups, history, excluded=limits["excluded"])
+        limits["excluded"] = dict(limits["excluded"])
     return {
         "kind": VERSION,
         "skill": "Coaching preview",
@@ -55,4 +56,4 @@ def collect(db, learner, history):
     seen = set()
     for _, _, rows in pages:
         collect_page(db, learner, history, rows, groups, excluded, seen)
-    return groups, {"failure_limits": limited, "excluded": dict(excluded)}
+    return groups, {"failure_limits": limited, "excluded": excluded}

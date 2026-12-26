@@ -1,6 +1,7 @@
 """Validate a selected tactical preview into a separate local candidate."""
 
 from .course_preview import preview_hash
+from .fork_import_support import require_independent
 from .learner_identity import normalize_identity
 from .tactical_export_chapters import verify
 from .tactical_export_contract import contract as _contract
@@ -24,6 +25,15 @@ THEMATIC_SELECTED_EXPORT_VERSION = "local-tactical-course-export-v7"
 
 
 def build(db, subject, corpus, envelope, budget, *, artifact=None):
+    return _rebuild(db, subject, corpus, envelope, budget, artifact=artifact, producing=True)
+
+
+def rebuild_saved(db, subject, corpus, envelope, budget, *, artifact=None):
+    """Reconstruct historical evidence for an exact saved-envelope comparison."""
+    return _rebuild(db, subject, corpus, envelope, budget, artifact=artifact, producing=False)
+
+
+def _rebuild(db, subject, corpus, envelope, budget, *, producing, artifact=None):
     subject = normalize_identity(subject)
     if not subject:
         raise ValueError("learner identity unavailable")
@@ -32,6 +42,9 @@ def build(db, subject, corpus, envelope, budget, *, artifact=None):
     pairs, modern, gaps, thematic, _ = context(body, corpus, budget)
     for pattern, group, roles, named in groups(body, gaps, modern=modern):
         current = lesson(db, subject, pattern, budget, pairs=pairs)
+        if producing and current["skill"] == "fork":
+            with budget.scope(snapshot=True):
+                require_independent(db, current, pattern["supporting_sources"])
         verify(
             db,
             subject,

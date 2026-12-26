@@ -28,7 +28,7 @@ from .tactical_course import (
 )
 from .tactical_course_budget import Budget
 from .tactical_course_choice import SLICE_SECONDS as SELECTED_SECONDS
-from .tactical_export import build
+from .tactical_export import rebuild_saved as build
 from .tactical_study_part_context import qualified_parent
 from .tactical_study_preview import preview
 

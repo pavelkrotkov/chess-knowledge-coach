@@ -40,7 +40,7 @@ def _pair(db, subject, skill, operation, budget):
     groups, excluded = _collect(db, subject, rows, budget)
     with budget.scope(snapshot=True), preview_history(db, subject) as history:
         history.targets(row["position_id"] for row in rows)
-        items = rank(db, subject, groups, history)
+        items = rank(db, subject, groups, history, excluded=excluded)
     return items, {
         "skill": skill,
         "operation": operation,

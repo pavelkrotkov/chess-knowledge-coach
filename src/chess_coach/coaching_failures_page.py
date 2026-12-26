@@ -23,7 +23,11 @@ def collect_page(
         check()
         if item is None:
             continue
-        identity = (item["game_key"], item["ply"], item["skill"], item["operation"], item["family"])
+        # Retain each fork import until ranking sees all its provider links.
+        # Still inspect a repeated mapping of the same physical ply only once.
+        pair = (item["skill"], item["operation"])
+        game = item["game_id"] if pair == ("fork", "execute") else item["game_key"]
+        identity = (game, item["ply"], *pair, item["family"])
         if identity in seen:
             excluded["duplicate decision"] += 1
             continue

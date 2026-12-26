@@ -3,6 +3,7 @@
 from .course_evidence import revalidate_group
 from .course_guidance import challenge
 from .fact_fingerprint import canonical, digest
+from .fork_import_support import require_independent
 from .lesson_source import source
 from .mastery_game_lookup import decisions_for_game
 
@@ -34,6 +35,7 @@ def independent(db, subject, group):
     bindings = [_binding(db, subject, example) for example in group["lesson"]["examples"]]
     if len({item["game_key"] for item in bindings}) < 2:
         raise ValueError("independent lesson games unavailable")
+    require_independent(db, group["lesson"], bindings)
     return bindings
 
 
