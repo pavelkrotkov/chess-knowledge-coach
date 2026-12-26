@@ -288,6 +288,16 @@ def test_imported_source_queues_exemplar_and_resumes_every_defense(tmp_path, mon
     assert (
         db.connection.execute("SELECT COUNT(*) FROM mastery_states").fetchone()[0] == mastery_before
     )
+    from tests.promotion_offer import missed_reviews
+    from tests.promotion_receipt import assisted_reviews
+
+    # The optional page follows success-only progression. Use fresh learners
+    # so each miss remains the recommended task while its card is waiting.
+    with monkeypatch.context() as patch:
+        missed_reviews(tmp_path, patch)
+        # Revisit an assisted receipt after the learner has spent the same
+        # interval on a clean retry. Its saved due time is then historical.
+        assisted_reviews(tmp_path, patch)
     # Exercise real Daily forms against both the pinned catalog alone and
     # the interleaved fork, public mate and promotion curriculum.
     with monkeypatch.context() as patch:
@@ -760,29 +770,17 @@ def _batch_rehearsal(db):
 
 
 def _scheduled_journey(tmp_path, patch, mixed):
-    from chess_coach.web import create_app
     from tests.promotion_direct import _direct_daily
     from tests.promotion_due import _reopen
     from tests.promotion_forced import _forced_daily
-    from tests.promotion_forms import ORIGIN, _clock
+    from tests.promotion_forms import _clients, _clock
     from tests.promotion_mixed import _mate_control, mixed_db, mixed_offers
 
     at = datetime(2026, 1, 1, tzinfo=UTC)
     path = tmp_path / f"daily-{mixed}.sqlite"
     db = mixed_db(path, patch, tmp_path) if mixed else setup_db(path)
     _clock(patch, at)
-    app = create_app(
-        db_path=path,
-        subject=SUBJECT,
-        actor="fixture",
-        corpus="fixture",
-        login="fixture",
-        origin=ORIGIN,
-        project_root=tmp_path,
-    )
-    # Cookies and event IDs are independent. Both logins address exactly
-    # the same learner through separate request-scoped database connections.
-    first, second = app.test_client(), app.test_client()
+    first, second = _clients(path, tmp_path)
     if mixed:
         mixed_offers(first)
     attempt, immediate = _direct_daily(db, first, second, patch, at)

@@ -35,14 +35,22 @@ def _due(db, item_id, started):
     card = db.connection.execute(
         "SELECT due,last_review FROM training_items WHERE id=?", (item_id,)
     ).fetchone()
+    available, due = review_window(card, started)
+    if not available:
+        raise ValueError("promotion review is not due")
+    return due
+
+
+def review_window(card, started):
+    """Use the same exact UTC boundary for the offer and locked admission."""
     # A new card is created just after its session starts. Only an actual
     # review establishes the lower bound for the next attempt.
     due = _time(card["due"])
     if card["last_review"] is None:
-        return None
-    if due <= _time(card["last_review"]) or _time(started) < due:
+        return True, None
+    if due <= _time(card["last_review"]):
         raise ValueError("promotion review is not due")
-    return due
+    return _time(started) >= due, due
 
 
 def authorize(db, row, item_id, event=None):

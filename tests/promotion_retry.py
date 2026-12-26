@@ -1,5 +1,6 @@
 """Recover interrupted grading and retry unresolved or assisted continuations."""
 
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 
 from chess_coach.objective_worker import process
@@ -10,6 +11,13 @@ from tests.test_objective_promotion import SUBJECT
 
 
 def _interrupt(db, patch):
+    # Both correct and incorrect verdicts can survive an interrupted save.
+    with _interrupted(patch):
+        assert process(db, SUBJECT)["outcomes"] == {"correct": 1}
+
+
+@contextmanager
+def _interrupted(patch):
     # Interrupt between the evidence insert and the schedule write.
     # The verifier result must survive the learning transaction rollback.
     with patch.context() as interrupted:
@@ -20,7 +28,7 @@ def _interrupt(db, patch):
         interrupted.setattr(
             "chess_coach.unified_capture_completion.review_item_in_transaction", fail
         )
-        assert process(db, SUBJECT)["outcomes"] == {"correct": 1}
+        yield
 
 
 def _retry_grade(db, second, url, attempt, answer, immediate):

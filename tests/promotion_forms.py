@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from html import unescape
 
-from tests.test_objective_promotion import VERSION
+from tests.test_objective_promotion import SUBJECT, VERSION
 
 ORIGIN = "https://coach.invalid"
 LOGIN = {"Tailscale-User-Login": "fixture"}
@@ -21,6 +21,7 @@ def _clock(patch, at):
     patch.setattr("chess_coach.training.datetime", Clock)
     patch.setattr("chess_coach.curriculum_request.as_utc", lambda value: value or at)
     for module in (
+        "plan_promotion",
         "unified_sessions",
         "unified_session_apply",
         "unified_training_enroll",
@@ -69,3 +70,20 @@ def _play(client, url, move):
     (fields,) = _forms(_get(client, url), "move")
     assert _post(client, "move", fields | {"move": move}) == url
     return fields
+
+
+def _clients(path, tmp_path):
+    from chess_coach.web import create_app
+
+    app = create_app(
+        db_path=path,
+        subject=SUBJECT,
+        actor="fixture",
+        corpus="fixture",
+        login="fixture",
+        origin=ORIGIN,
+        project_root=tmp_path,
+    )
+    # Cookies and event IDs are independent. Both logins address exactly
+    # the same learner through separate request-scoped database connections.
+    return app.test_client(), app.test_client()

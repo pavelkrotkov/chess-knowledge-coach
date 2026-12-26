@@ -71,7 +71,36 @@
 {% if state.learning.previous %}<p><a href="{{ url_for('unified_practice.show_page', attempt=state.learning.previous) }}">Previous defense review</a></p>
 {% elif state.learning.previous_cursor %}<p><a href="{{ url_for('unified_practice.show_page', attempt=state.attempt_id, previous=state.learning.previous_cursor) }}">Find previous defense review</a></p>
 {% elif request.args.get("previous") and state.source_version == config.FORK_DEFENSE_VERSION and state.learning.state == "completed" %}<p>No earlier graded defense was found.</p>{% endif %}
-{% if state.learning.state == "completed" %}<p>Learning result: {{ state.learning.outcome }}; {{ state.learning.assistance }}. {% if state.learning.evidence_id %}<a href="{{ url_for('views.evidence_detail', evidence_id=state.learning.evidence_id) }}">Evidence</a> was unreviewed when recorded. Next review: {{ state.learning.due }}.{% else %}No evidence or schedule update was recorded. <form method="post" action="{{ url_for('unified_practice.begin') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="source_type" value="{{ state.source_type }}"><input type="hidden" name="version" value="{{ state.source_version }}"><input type="hidden" name="key" value="{{ state.source_key }}">{% if state.source_type == "corpus" %}<input type="hidden" name="goal" value="mate_in_one">{% endif %}<input type="hidden" name="training" value="1"><input type="hidden" name="item_id" value="{{ state.learning.item_id }}">{% if state.retry_snapshot %}<input type="hidden" name="snapshot" value="{{ state.retry_snapshot|signed_fork_snapshot }}">{% endif %}<button>Retry without assistance</button></form>{% endif %}</p>
+{% if state.learning.state == "completed" %}
+<p>Learning result: {{ state.learning.outcome }}; {{ state.learning.assistance }}.
+{% if state.learning.evidence_id %}
+<a href="{{ url_for('views.evidence_detail', evidence_id=state.learning.evidence_id) }}">Evidence</a> was unreviewed when recorded. Next review: {{ state.learning.due }}.</p>
+{% else %}
+No evidence or schedule update was recorded.</p>
+{% if promotion_retry and not promotion_retry.learning_available %}
+{% if promotion_retry.review_due %}
+<p>Your scheduled review will be available at {{ promotion_retry.review_due }} UTC.</p>
+{% else %}
+<p>We couldn’t verify your review schedule.</p>
+{% endif %}
+{% else %}
+<form method="post" action="{{ url_for('unified_practice.begin') }}">
+<input type="hidden" name="csrf" value="{{ csrf }}">
+<input type="hidden" name="source_type" value="{{ state.source_type }}">
+<input type="hidden" name="version" value="{{ state.source_version }}">
+<input type="hidden" name="key" value="{{ state.source_key }}">
+{% if state.source_type == "corpus" %}
+<input type="hidden" name="goal" value="mate_in_one">
+{% endif %}
+<input type="hidden" name="training" value="1">
+<input type="hidden" name="item_id" value="{{ state.learning.item_id }}">
+{% if state.retry_snapshot %}
+<input type="hidden" name="snapshot" value="{{ state.retry_snapshot|signed_fork_snapshot }}">
+{% endif %}
+<button>Retry without assistance</button>
+</form>
+{% endif %}
+{% endif %}
 {% elif state.learning.state == "unresolved" %}<p>This answer is ungraded; no evidence or schedule update was recorded.</p>
 {% elif state.source_version == "fork-execution-own-v2" and state.verification and state.verification.status == "pending" %}<p>Wait for verification and refresh this attempt.</p>
 {% elif state.learning.state == "superseded" %}<p>A newer review was already saved. Your earlier answer is saved, but it cannot update the learning schedule or evidence.</p>

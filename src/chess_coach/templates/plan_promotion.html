@@ -21,6 +21,10 @@
 <input type="hidden" name="training" value="1">
 <button>Start scheduled promotion practice</button>
 </form>
+{% elif promotion.review_due %}
+<p>Your scheduled review will be available at {{ promotion.review_due }} UTC. You can practice now without changing your schedule.</p>
+{% elif promotion.schedule_unknown %}
+<p>We couldn’t verify your review schedule. You can still practice without changing it.</p>
 {% endif %}
 {% elif promotion.status == "complete" %}
 <p>You have completed the two-color promotion sequence without assistance.</p>
