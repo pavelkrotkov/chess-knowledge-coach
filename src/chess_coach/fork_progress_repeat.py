@@ -23,14 +23,20 @@ def _pair(db, subject):
     ).fetchall()
     if len(rows) > LIMIT and rows[LIMIT - 1]["started_at"] == rows[LIMIT]["started_at"]:
         return None
-    newer = {}
-    for row in rows[:LIMIT]:
-        if row["training_attempt_id"] is None or not is_miss_source(row):
-            continue
+    return _latest_grades(rows[:LIMIT])
+
+
+def _latest_grades(rows):
+    graded = [row for row in rows if row["training_attempt_id"] is not None and is_miss_source(row)]
+    # Start order still chooses the first repeated item. Its grades can
+    # settle in any order, including after a third session has started.
+    seen = set()
+    for row in graded:
         item = row["item_id"]
-        if item in newer:
-            return row, newer[item]
-        newer[item] = row
+        if item in seen:
+            same = (grade for grade in graded if grade["item_id"] == item)
+            return sorted(same, key=lambda grade: grade["training_attempt_id"])[-2:]
+        seen.add(item)
     return None
 
 

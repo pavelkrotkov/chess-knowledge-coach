@@ -13,6 +13,7 @@ from tests.fork_progress_samples import samples
 from tests.fork_progress_windows import windows
 from tests.fork_repeat_aliases import aliases
 from tests.fork_repeat_checks import regressions
+from tests.fork_repeat_order import grade_order
 from tests.fork_repeat_workflow import workflow
 from tests.objective_fork_support import SUBJECT, owned_fork
 
@@ -21,6 +22,7 @@ def test_certified_fork_progress_workflow(tmp_path, monkeypatch):
     # Each identity pair owns its scan cache and a fresh saved review clock.
     aliases(tmp_path / "identities", monkeypatch)
     regressions(tmp_path, monkeypatch)
+    grade_order(tmp_path / "grade-order", monkeypatch)
     workflow(tmp_path, monkeypatch)
     # Keep one graded corpus across the report, archive and invalidation checks.
     path = tmp_path / "progress.sqlite"
