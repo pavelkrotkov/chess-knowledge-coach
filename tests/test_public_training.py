@@ -150,7 +150,12 @@ def _public_mate_workflow(db, white, black, client, monkeypatch, capsys):
             base_url="https://coach.invalid",
             headers={"Tailscale-User-Login": "fixture"},
         )
-    assert page.status_code == 200 and b"earlier game history is unknown" in page.data
+    assert page.status_code == 200 and b"Earlier game history is unknown" in page.data
+    assert b"Your first legal move is checked" in page.data
+    assert b"any legal mate is accepted" in page.data
+    assert b"This practice does not establish mastery" in page.data
+    assert b"Standalone practice checks your answer without saving a review." in page.data
+    assert b"save evidence and schedule your next review" not in page.data
     illegal = submit(db, "white-alt", "learner", event_id="illegal", move="c5a4")
     assert illegal["feedback"] == "illegal" and illegal["status"] == "active"
     assisted = hint(db, "white-alt", "learner", event_id="hint")
@@ -161,6 +166,14 @@ def _public_mate_workflow(db, white, black, client, monkeypatch, capsys):
     alternate = submit(db, "white-alt", "learner", event_id="answer", move="c5c8")
     assert alternate["status"] == alternate["feedback"] == "objective_verified"
     assert alternate["hints_used"] == 2
+    standalone_result = client.get(
+        "/unified/white-alt",
+        base_url="https://coach.invalid",
+        headers={"Tailscale-User-Login": "fixture"},
+    )
+    assert standalone_result.status_code == 200
+    assert b"Your first legal move gave checkmate." in standalone_result.data
+    assert b"Next review:" not in standalone_result.data
     assert submit(db, "white-alt", "learner", event_id="answer", move="c5c8") == alternate
     with pytest.raises(ValueError, match="unknown"):
         show(db, "white-alt", "other")
@@ -233,6 +246,13 @@ def _public_mate_workflow(db, white, black, client, monkeypatch, capsys):
         base_url="https://coach.invalid",
         headers={"Tailscale-User-Login": "fixture"},
     )
+    assert practice.status_code == 200
+    assert (
+        b"A graded answer without hints or a reveal can save evidence and schedule your next review."
+        in practice.data
+    )
+    assert b"Standalone practice checks your answer without saving a review." not in practice.data
+    assert b"Next review:" not in practice.data
     event_match = re.search(r'name="event" value="([^"]+)"', practice.get_data(as_text=True))
     assert event_match is not None
     event = event_match.group(1)
@@ -243,7 +263,20 @@ def _public_mate_workflow(db, white, black, client, monkeypatch, capsys):
         data={"csrf": csrf, "attempt": reopened, "event": event, "move": "c4c1"},
     )
     assert finished.status_code == 303
-    assert show(db, reopened, "learner")["learning"]["item_id"] == learning["item_id"]
+    receipt = show(db, reopened, "learner")["learning"]
+    assert receipt["item_id"] == learning["item_id"]
+    assert receipt["state"] == "completed" and receipt["evidence_id"]
+    finished_page = client.get(
+        finished.headers["Location"],
+        base_url="https://coach.invalid",
+        headers={"Tailscale-User-Login": "fixture"},
+    )
+    assert finished_page.status_code == 200
+    assert b"Your first legal move gave checkmate." in finished_page.data
+    assert b"Learning result: success; unassisted." in finished_page.data
+    assert f"Next review: {receipt['due']}.".encode() in finished_page.data
+    assert b"without saving a review" not in finished_page.data
+    assert b"schedule learning" not in finished_page.data
 
     begin("assisted", "white-m1", training=True)
     before_due = db.connection.execute(
