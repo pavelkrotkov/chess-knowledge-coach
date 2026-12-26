@@ -12,7 +12,7 @@ from tests.fork_execution_history import _legacy, _stale
 from tests.fork_execution_identity import identities
 from tests.fork_execution_manual import manual
 from tests.fork_execution_race import _workflow
-from tests.fork_execution_retry import _retry
+from tests.fork_execution_retry import _grade_capacity, _retry
 from tests.fork_execution_return import displaced, due_return
 from tests.fork_execution_source import _history, replaced
 from tests.fork_execution_support import T
@@ -23,6 +23,7 @@ def overlap(tmp_path, patch, capsys):
     cases = {
         "race": partial(_workflow, patch=patch, capsys=capsys),
         "retry": _retry,
+        "capacity": _grade_capacity,
         "identities": identities,
         "history": partial(_history, patch=patch),
     }

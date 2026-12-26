@@ -17,12 +17,12 @@ RECONCILE = "Fork history is incomplete or overlaps. Ask for reconciliation befo
 NOT_DUE = "This fork is not due. Return to the plan when the next review is due."
 
 
-def inspect_card(db, item_id, *, start=None, as_of=None):
+def inspect_card(db, item_id, *, start=None, as_of=None, grading=False):
     try:
         card = db.connection.execute(
             "SELECT * FROM training_items WHERE id=?", (item_id,)
         ).fetchone()
-        active, previous = history(db, card, creating=start is not None)
+        active, previous = history(db, card, creating=start is not None, grading=grading)
         due = timestamp(card["due"])
         current = as_of if as_of is not None else timestamp(now())
         if active and active[2] < due:
@@ -69,11 +69,11 @@ def admit(db, row, item_id, *, created):
     return {**view(original), "scheduled_action": action}
 
 
-def authorize(db, row, action):
+def authorize(db, row, action, grading=False):
     item = binding(db, row)
     if not item:
         raise ForkUnavailable(RECONCILE)
-    active = inspect_card(db, item["item_id"])
+    active = inspect_card(db, item["item_id"], grading=grading)
     if not active or (active[0]["attempt_id"], active[1]) != (row["attempt_id"], action):
         raise ForkUnavailable("Return to the plan to reopen the current fork.")
 

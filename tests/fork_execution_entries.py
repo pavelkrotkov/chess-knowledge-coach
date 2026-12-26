@@ -6,7 +6,7 @@ from datetime import timedelta
 from chess_coach.db import Database
 from chess_coach.objective_worker import process
 from chess_coach.unified_training_complete import complete
-from tests.fork_defense_schedule import MOVE, START, Clock, browser, count, forms, get, post
+from tests.fork_defense_schedule import BASE, MOVE, START, Clock, browser, count, forms, get, post
 from tests.fork_execution_games import _games
 from tests.fork_execution_support import LIBRARY, T, _forms, _schedule, _state
 from tests.objective_fork_support import SUBJECT, owned_fork
@@ -27,16 +27,27 @@ def daily_library(path, patch):
         _start(db, daily, daily.application.test_client())
 
 
+def _handoff(db, form):
+    # Reopen the same database in a fresh app. Only CSRF is session-specific.
+    client = browser(db, SUBJECT)
+    get(client, "/plan")
+    with client.session_transaction(base_url=BASE) as session:
+        return client, form | {"csrf": session["csrf"]}
+
+
 def _start(db, daily, library):
     # Both offers must predate enrollment, and both move forms must predate grading.
     (plan,) = _forms(daily, "/plan?minutes=10&goal=fork")
     (offer,) = [f for f in _forms(library, LIBRARY) if f["key"] == "2"]
     assert plan["key"] == "2" and plan["window_offer"]
+    daily, plan = _handoff(db, plan)
+    library, offer = _handoff(db, offer)
     url = post(daily, START, plan)
     Clock.at += timedelta(seconds=1)
     assert post(library, START, offer) == url
     assert plan["snapshot"] == offer["snapshot"] and plan["snapshot"]
     assert count(db, "unified_sessions") == count(db, "unified_training_enrollments") == 1
+    assert count(db, "training_attempts") == 0
     _answer(db, daily, library, url)
 
 

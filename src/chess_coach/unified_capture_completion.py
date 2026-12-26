@@ -104,7 +104,7 @@ def complete(db, attempt_id, subject, *, event_id=None, policy=default_policy):
                 ):
                     raise ValueError("fork receipt conflicts with the request")
                 return checked(db, row, item["item_id"], previous)
-            authorize(db, row, "recover")
+            authorize(db, row, "recover", not assisted)
         if previous:
             if previous["request_hash"] != fingerprint:
                 raise ValueError("completion conflicts with the recorded request")

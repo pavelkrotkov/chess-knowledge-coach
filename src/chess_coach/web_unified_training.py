@@ -1,19 +1,23 @@
 """Read the optional scheduled-item identity for unified practice."""
 
-from flask import current_app, request
-from itsdangerous import BadSignature, Signer
+import re
 
+from flask import request
+
+from .curriculum_cursor_signature import authentic, sign
 from .objective_fork_contract import MISS_VERSION
+from .web_db import database
 
 
-def _signer():
-    # A competing Library start can still refer to the same source after a
-    # CLI enrollment. Plan windows retain their separate revision and expiry.
-    return Signer(current_app.config["SECRET_KEY"], salt="scheduled-fork-snapshot")
+def _payload(digest):
+    # Separate this purpose from curriculum cursors. A Library offer can
+    # survive enrollment, while plan windows check revision and expiry separately.
+    return b"scheduled-fork-snapshot:" + digest.encode("ascii")
 
 
 def signed_fork_snapshot(value):
-    return _signer().sign(value).decode("ascii")
+    signature = sign(database(), _payload(value))
+    return f"{value}.{signature.hex()}"
 
 
 def snapshot():
@@ -23,14 +27,14 @@ def snapshot():
         return value
     if not value or len(request.form.getlist("snapshot")) != 1:
         raise ValueError("Refresh the scheduled fork before starting.")
-    try:
-        # Pass the original digest through to the transaction's current-source check.
-        digest = _signer().unsign(value).decode("ascii")
-        if value != signed_fork_snapshot(digest):
-            raise ValueError("Invalid scheduled fork snapshot.")
-        return digest
-    except BadSignature:
-        raise ValueError("Refresh the scheduled fork before starting.") from None
+    match = re.fullmatch(r"([0-9a-f]{64})\.([0-9a-f]{64})", value)
+    if not match:
+        raise ValueError("Invalid scheduled fork snapshot.")
+    digest, signature = match.groups()
+    if not authentic(database(), _payload(digest), bytes.fromhex(signature)):
+        raise ValueError("Refresh the scheduled fork before starting.")
+    # The transaction still checks this digest against the current source.
+    return digest
 
 
 def item_id():

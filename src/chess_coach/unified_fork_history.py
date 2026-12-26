@@ -12,11 +12,26 @@ MAX_ROWS = 65536
 MAX_ATTEMPTS = 256
 
 
-def _coverage(db, creating):
+def _bounded_history(db, card, grading):
+    full = False
     for table in ("unified_training_enrollments", "training_attempts"):
-        limit = MAX_ROWS - int(creating)
-        if db.connection.execute(f"SELECT 1 FROM {table} LIMIT 1 OFFSET ?", (limit,)).fetchone():
+        count = db.connection.execute(
+            f"SELECT COUNT(*) FROM (SELECT 1 FROM {table} LIMIT ?)", (MAX_ROWS + 1,)
+        ).fetchone()[0]
+        if count > MAX_ROWS:
             raise ValueError("incomplete fork history")
+        if count == MAX_ROWS:
+            # Recovery adds only an unassisted grade, never an enrollment.
+            if grading and table == "training_attempts":
+                raise ValueError("fork grade history full")
+            full = True
+    rows = db.connection.execute(
+        "SELECT * FROM unified_training_enrollments WHERE item_id=? LIMIT ?",
+        (card["id"], MAX_ATTEMPTS + 1),
+    ).fetchall()
+    if len(rows) > MAX_ATTEMPTS:
+        raise ValueError("too many fork attempts")
+    return rows, full or len(rows) == MAX_ATTEMPTS
 
 
 def _generation(db, card, grades):
@@ -50,16 +65,13 @@ def _after(previous, started):
         raise ValueError("overlapping fork grades")
 
 
-def history(db, card, *, creating=False):
+def history(db, card, *, creating=False, grading=False):
     until = monotonic() + SLICE_SECONDS
-    _coverage(db, creating)
-    rows = db.connection.execute(
-        "SELECT * FROM unified_training_enrollments WHERE item_id=? LIMIT ?",
-        (card["id"], MAX_ATTEMPTS + 1),
-    ).fetchall()
-    if len(rows) + int(creating) > MAX_ATTEMPTS:
-        raise ValueError("too many fork attempts")
+    rows, full = _bounded_history(db, card, grading)
     grades, active = _collect(db, rows, until)
+    # A fresh ID can resolve to the sole active attempt without inserting.
+    if full and creating and not active:
+        raise ValueError("fork history full")
     previous = _generation(db, card, grades)
     if previous and active:
         _after(previous, timestamp(active[0]["started_at"]))
