@@ -4,6 +4,7 @@ import hashlib
 import json
 
 from .objective_fork_defense_budget import BudgetExceeded
+from .objective_fork_defense_contract import is_source as defense
 from .objective_pin_prevent_budget import BudgetExceeded as PinBudgetExceeded
 from .objective_promotion_contract import OBJECTIVES as PROMOTION_OBJECTIVES
 from .public_training_source import mate as public_mate
@@ -17,7 +18,7 @@ def snapshot_hash(snapshot):
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
-def require_current(db, row, *, related_cache=None, related_check=None):
+def require_current(db, row, *, related_cache=None, related_check=None, _defense_hashes=None):
     require_corpus_mate(db, row, snapshot_hash)
     _require_related_current(db, row, related_cache, related_check)
     from .related_transfer_current import require_current as require_transfers_current
@@ -28,13 +29,32 @@ def require_current(db, row, *, related_cache=None, related_check=None):
     if not _needs_current(row):
         return
     try:
-        snapshot = _snapshot(db, row)
-        if snapshot_hash(snapshot) != row["snapshot_hash"]:
+        digest = _current_hash(db, row, _defense_hashes)
+        if digest is None or digest != row["snapshot_hash"]:
             raise ValueError
     except (BudgetExceeded, PinBudgetExceeded):
         raise
     except ValueError:
         raise ValueError("practice source unavailable or stale") from None
+
+
+def _current_hash(db, row, hashes):
+    # A listing owns this dictionary for one read snapshot. Each attempt
+    # still checks its own transfer bindings above and its saved hash.
+    if hashes is None or not defense(row):
+        return snapshot_hash(_snapshot(db, row))
+    key = tuple(
+        row[k] for k in ("subject", "source_type", "source_version", "objective", "source_key")
+    )
+    if key not in hashes:
+        try:
+            hashes[key] = snapshot_hash(_snapshot(db, row))
+        except (BudgetExceeded, PinBudgetExceeded):
+            raise
+        except ValueError:
+            # A missing or retired source also applies to every copy.
+            hashes[key] = None
+    return hashes[key]
 
 
 def _needs_current(row):

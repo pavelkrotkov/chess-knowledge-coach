@@ -1149,7 +1149,7 @@ def test_private_browser_starts_and_completes_direct_prompt(tmp_path, capsys, mo
         )
     )
     assert (
-        b"Evidence</a> is unreviewed" in completed_page.data
+        b"Evidence</a> was unreviewed when recorded" in completed_page.data
         and b"Next review:" in completed_page.data
     )
 

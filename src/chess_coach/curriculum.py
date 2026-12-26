@@ -3,6 +3,7 @@
 from datetime import datetime
 
 from .curriculum_cursor import new_state as new_state
+from .curriculum_defense_reference import navigation
 from .curriculum_request import prior, validate_plan_request
 from .curriculum_snapshot import plan_snapshot
 from .db import Database
@@ -62,10 +63,11 @@ def daily_plan(
                 duration_minutes,
                 renew,
             )
-            return finish_window(db, page, learner, project_root, budget)
+            page = finish_window(db, page, learner, project_root, budget)
+            return navigation(db, page, subject)
         from .curriculum_plain_plan import build as build_plain
 
-        return build_plain(
+        page = build_plain(
             db,
             prior_state,
             learner,
@@ -77,6 +79,7 @@ def daily_plan(
             project_root,
             new_state,
         )
+        return navigation(db, page, subject)
 
 
 def _budget(db, project_root):

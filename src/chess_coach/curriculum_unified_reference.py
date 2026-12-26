@@ -39,5 +39,5 @@ def prompt(db, row, subject_hash, *, check=None):
 
         return True, referenced_prompt(db, ref)
     options = {"check": check} if check is not None else {}
-    _, result = candidate(db, row, subject_hash, **options)
-    return True, result["prompt_key"] if result else None
+    visible, result = candidate(db, row, subject_hash, **options)
+    return visible, result["prompt_key"] if result else None
