@@ -25,6 +25,20 @@ def _conflicts():
 
 def cases():
     yield from _conflicts()
+    # A different reply prevents exact replay from masking a lost ID.
+    for label, tag, value in (
+        ("site", "Site", SITE),
+        ("player", "Site", SITE + "xyZ9/white"),
+        ("link", "Link", SITE),
+        ("override", "Site", SITE),
+    ):
+        claims = ((tag, value), (tag, "?"))
+        game = Game(2, "?", moves="f6g5 e8f7", claims=claims, override=label == "override")
+        yield f"claims-sole-{label}", ([Game(1), game], ())
+    # The same overwrite must not disqualify a genuinely independent game,
+    # even with identical moves and multiple copies of its only claim.
+    claims = (("Link", OTHER), ("Link", OTHER), ("Link", "Local"))
+    yield "claims-sole-distinct", ([Game(1), Game(2, "?", claims=claims)], (0, 1))
     # SQLite text substr stops at NUL even though ingestion and the PGN
     # parser see the second Link after the ignored comment.
     for label, comment in (("nul", "comment\x00"), ("clean", "comment")):

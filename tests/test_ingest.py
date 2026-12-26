@@ -28,6 +28,7 @@ PGN = """[Event "Test"]
 
 def test_ingest_preserves_game_metadata_moves_and_clocks(tmp_path):
     _check_local_batch(tmp_path)
+    _check_sole_claims(tmp_path)
     _check_prefix_boundary()
     db = Database(tmp_path / "coach.sqlite")
     db.initialize()
@@ -68,6 +69,41 @@ def _check_local_batch(tmp_path):
         path.write_text(batch, encoding="utf-8")
         handle_ingest_pgn(db, Namespace(path=path))
         _check_records(db, first, conflict, oversized, last)
+        assert ingest_pgn(db, batch) == {"games": 0, "positions": 0}
+
+
+def _check_sole_claims(tmp_path):
+    site = '[Site "https://lichess.org/AbCd1234"]'
+    link = '[lInK "https://lichess.org/AbCd1234abcd/black"]'
+    unknown = '[Site "?"]'
+    local = '[lInK "Local"]'
+    # Only preserve raw text when the last values lose the entire claim.
+    cases = (
+        ([site, unknown], True, "AbCd1234"),
+        ([unknown, site], False, "AbCd1234"),
+        ([unknown, link, link, local], True, "AbCd1234"),
+        ([unknown, local, link], False, "AbCd1234"),
+        ([site, unknown, link], False, "AbCd1234"),
+        ([unknown, link, local, '[GameId "AbCd1234"]'], False, "AbCd1234"),
+        ([site, '[site "?"]'], False, "AbCd1234"),
+        ([site, unknown, link, local], True, "AbCd1234"),
+        ([unknown, local], False, None),
+    )
+    records = []
+    expected = []
+    for index, (tags, preserve, _) in enumerate(cases):
+        raw = PGN.replace("Test", str(index)).replace('[Site "Local"]', "\n".join(tags)) + "\n"
+        records.append(raw)
+        expected.append(raw if preserve else str(chess.pgn.read_game(io.StringIO(raw))))
+    path = tmp_path / "claims.pgn"
+    batch = "".join(records)
+    path.write_text(batch, encoding="utf-8")
+    with closing(Database(":memory:")) as db:
+        db.initialize()
+        handle_ingest_pgn(db, Namespace(path=path))
+        rows = db.connection.execute("SELECT id, pgn FROM games ORDER BY id").fetchall()
+        assert [row["pgn"] for row in rows] == expected
+        assert [read(db, row["id"]).provider for row in rows] == [case[2] for case in cases]
         assert ingest_pgn(db, batch) == {"games": 0, "positions": 0}
 
 

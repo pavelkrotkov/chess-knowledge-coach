@@ -2,7 +2,7 @@
 
 import pytest
 
-from chess_coach import lesson_history, tactical_course, tactical_export
+from chess_coach import lesson_history, mastery_time, tactical_course, tactical_export, web_views
 from chess_coach.evidence_review import review_evidence
 from chess_coach.objective_fork_contract import MISS_VERSION
 from chess_coach.objective_worker import process
@@ -84,12 +84,14 @@ def check_review(db, client, auth, evidence):
     submit(db, "review", SUBJECT, event_id="answer", move="e7d6")
     assert process(db, SUBJECT)["outcomes"] == {"incorrect": 1}
     receipt = show(db, "review", SUBJECT)["learning"]
-    db.connection.execute(
-        "UPDATE training_items SET due='2000-01-01T00:00:00+00:00' WHERE id=?",
-        (receipt["item_id"],),
-    )
-    db.connection.commit()
-    plan = client.get("/plan?goal=fork&minutes=5", **auth)
+    # Keep the scheduler row consistent with the immutable receipt.
+    # Move the plan clock to the review instead of rewriting its due time.
+    due = mastery_time.parse_utc(receipt["due"])
+    daily = web_views.daily_plan
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(web_views, "daily_plan", lambda db, **kw: daily(db, as_of=due, **kw))
+        plan = client.get("/plan?goal=fork&minutes=5", **auth)
+    assert plan.status_code == 200
     assert f'name="item_id" value="{receipt["item_id"]}"' in plan.text
     assert show(db, "review", SUBJECT)["learning"] == receipt
 

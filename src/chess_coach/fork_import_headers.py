@@ -38,6 +38,15 @@ def _link(value):
     return token(match[1])
 
 
+def _claim(tagname, tagvalue):
+    name = tagname.lower()
+    if name == "gameid":
+        return token(tagvalue)
+    if name in {"site", "link"}:
+        return _link(tagvalue)
+    return None
+
+
 class _HeaderInput(io.StringIO):
     complete = False
 
@@ -59,10 +68,7 @@ class _Reader(chess.pgn.HeadersBuilder):
     def visit_header(self, tagname, tagvalue):
         # HeadersBuilder retains only the last value. Collect each claim
         # before that assignment, including duplicates separated by comments.
-        name = tagname.lower()
-        if name == "gameid":
-            self.ids.add(token(tagvalue))
-        elif name in {"site", "link"} and (game := _link(tagvalue)):
+        if game := _claim(tagname, tagvalue):
             self.ids.add(game)
         super().visit_header(tagname, tagvalue)
 
@@ -82,7 +88,11 @@ def headers(raw):
 def local_override(record: str) -> str | None:
     """Preserve evidence that last-value serialization could erase."""
     try:
-        _, ids = headers(record[: HEADER_LIMIT + 1])
+        tags, ids = headers(record[: HEADER_LIMIT + 1])
+        # The final values are a subset of the claims already checked.
+        # A sole ID can survive under another tag even if Site was replaced.
+        if len(ids) == 1 and not any(_claim(name, value) for name, value in tags.items()):
+            return record
     except ValueError:
         # Malformed claims and incomplete headers cannot establish agreement.
         # Keep the original so later bounded reads reach the same conclusion.

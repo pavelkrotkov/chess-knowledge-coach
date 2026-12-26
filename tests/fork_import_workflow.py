@@ -95,7 +95,11 @@ def _case(tmp_path, patch, games, expected, name):
         if name.startswith(("cross", "claims-")):
             check_lessons(db, client, AUTH, ids, sources, cross=name.startswith("cross"))
         # Check import mappings before practice creates its own evidence.
-        review = {"alias": ids[0], "claims-Site-first-cli": ids[1]}
+        review = {
+            "alias": ids[0],
+            "claims-Site-first-cli": ids[1],
+            "claims-sole-site": ids[1],
+        }
         if name in review:
             check_review(db, client, AUTH, review[name])
 
