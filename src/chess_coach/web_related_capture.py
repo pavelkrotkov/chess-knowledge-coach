@@ -65,13 +65,9 @@ def begin(position):
 
 @related_capture.get("/plan/captures")
 def plan():
-    from .capture_plan import report
+    from .web_capture_plan import page
 
-    try:
-        result = report(database(), current_app.config["SUBJECT"], current_app.config["CORPUS"])
-    except (sqlite3.Error, ValueError, TypeError, KeyError, IndexError):
-        return render_template("capture_plan.html", report=None, error=True)
-    return render_template("capture_plan.html", report=result, error=None)
+    return page()
 
 
 @related_capture.get("/plan/captures/history")

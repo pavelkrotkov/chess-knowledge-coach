@@ -1,0 +1,27 @@
+<section aria-labelledby="review-timing">
+<h3 id="review-timing">When you completed scheduled practice</h3>
+{% if timing %}
+{% if timing.pairs %}
+<p>{{ timing.pairs|length }} comparable completion{{ "s" if timing.pairs|length != 1 }} from {{ timing.pairs[-1].when.date() }} through {{ timing.pairs[0].when.date() }} (UTC). {{ timing.early }} before due and {{ timing.on_time }} on or after due.</p>
+<ul>
+{% for pair in timing.pairs %}
+<li><a href="{{ url_for('unified_practice.show_page', attempt=pair.attempt) }}">{{ pair.family }} · {{ pair.when.isoformat() }}</a>
+— {{ "before due" if pair.early else "on or after due" }}. <a href="{{ url_for('unified_practice.show_page', attempt=pair.prior) }}">Previous review</a> scheduled this for {{ pair.target.isoformat() }}.</li>
+{% endfor %}
+</ul>
+{% else %}
+<p>Timing is unknown. No comparable completions were found in the inspected history.</p>
+{% endif %}
+<p>Recent practice sessions inspected · {{ timing.inspected }}. Completion receipts · {{ timing.receipts }}.
+Enrolled without a completion · {{ timing.pending }}. Other sessions · {{ timing.outside }}.</p>
+<p>Excluded from comparisons · {{ timing.first }} first review{{ "s" if timing.first != 1 }}, {{ timing.assisted }} assisted without a schedule update, {{ timing.unknown }} unknown.
+Timing is unknown when records are missing or incompatible, sources have changed, review times tie or are invalid, or the preceding review cannot be verified.</p>
+<p>Checked up to 100 of your newest sessions and the latest 100 scheduler entries across the database.
+{% if timing.limited %}Older sessions were outside the window.{% endif %}
+{% if timing.cutoff %}Older scheduler entries were outside the window. First reviews cannot be confirmed.{% endif %}
+{% if timing.lookups %}The lookup limit prevented some checks.{% endif %}</p>
+{% else %}
+<p>Scheduled review timing is temporarily unavailable.</p>
+{% endif %}
+<p>Each comparison uses the due time saved by the preceding review of the same item. These recorded completions cannot tell you how many reviews you missed, whether you improved or mastered a skill, or what caused a change.</p>
+</section>

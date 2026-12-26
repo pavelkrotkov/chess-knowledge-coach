@@ -38,4 +38,5 @@
 {% endif %}
 <p><a href="{{ url_for('related_capture.find_verified') }}">Find a verified unfamiliar capture</a>. This search may take some time.</p>
 <p><a href="{{ url_for('related_capture.history') }}">View first-encounter capture history</a> · <a href="{{ url_for('short_mate_game_views.capture_samples') }}">Capture choices in your games</a> · <a href="{{ url_for('views.plan') }}">Daily plan</a> · <a href="{{ url_for('recurrence_views.recurrence') }}">Recurring patterns</a></p>
+{% include "scheduled_review_timing.html" %}
 {% endblock %}
