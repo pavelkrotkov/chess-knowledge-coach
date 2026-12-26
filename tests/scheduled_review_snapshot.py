@@ -16,10 +16,10 @@ def deadline(db, patch):
     patch.setattr("chess_coach.tactical_course_budget.time", clock)
     real = web_capture_plan.timing_report
 
-    def expire(points, subject):
+    def expire(points, subject, requested):
         assert points.db.connection.in_transaction
         clock.monotonic = lambda: 1.5
-        measured = real(points, subject)
+        measured = real(points, subject, requested)
         clock.monotonic = lambda: 2.1
         return measured
 

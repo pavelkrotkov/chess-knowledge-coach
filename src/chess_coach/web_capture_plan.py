@@ -5,7 +5,7 @@ import time
 from contextlib import closing
 from copy import copy
 
-from flask import current_app, render_template
+from flask import current_app, has_request_context, render_template, request
 
 from .learner_identity import normalize_identity
 from .opening_queue_budget import BrowserBudget
@@ -54,7 +54,8 @@ def _read(db, subject, deadline):
         budget.expires = min(budget.expires, deadline)
         points = Lookups(reader, check)
         with budget.publication():
-            result = timing_report(points, subject)
+            requested = request.args.getlist("check_first") if has_request_context() else ()
+            result = timing_report(points, subject, requested)
             recheck(points)
         budget.check()
     check()
