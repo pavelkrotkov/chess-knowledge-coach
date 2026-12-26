@@ -14,9 +14,10 @@ from tests.fork_execution_support import (
     _integrity,
     _interrupt,
     _launch,
+    _scheduled,
     _state,
 )
-from tests.fork_import_due import answer, review
+from tests.fork_import_due import answer, choice, review
 from tests.fork_import_games import SITE, SUBJECT, Game, add
 
 LOCAL = Game(1)
@@ -69,7 +70,9 @@ def _journeys(tmp_path, patch, seeds):
 
 
 def _after(db, client, patch, second):
-    (offer,) = _forms(client, LIBRARY)
+    page = get(client, LIBRARY)
+    offer = choice(page, "Practice and schedule this fork")
+    assert _scheduled(page) == [offer] and offer["training"] == "1"
     attempt = answer(db, client, post(client, START, offer))
     key = add(db, patch, second)
     assert key == 3
