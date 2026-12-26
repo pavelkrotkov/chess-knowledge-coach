@@ -125,7 +125,8 @@ def binding(points, row, subject):
         raise ValueError("unsupported practice")
     ref = _identity(row)
     item = points.item(row, ref)
-    if tuple(item)[:4] != (source, ref, skill, "execute"):
+    operation = getattr(selected, "OPERATION", "execute")
+    if tuple(item)[:4] != (source, ref, skill, operation):
         raise ValueError("different training source")
     if (row["policy_version"], row["mapper_version"]) != (selected.POLICY, selected.MAPPER):
         raise ValueError("different learning policy")

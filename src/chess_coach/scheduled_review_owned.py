@@ -34,6 +34,11 @@ class _SourceReads:
         self.cache = {}
         self.positions = {}
 
+    @property
+    def in_transaction(self):
+        # Nested resolvers must see the publication reader's actual snapshot.
+        return self.points.db.connection.in_transaction
+
     def execute(self, sql, params=()):
         self.points.check()
         key = (" ".join(sql.split()), tuple(params))

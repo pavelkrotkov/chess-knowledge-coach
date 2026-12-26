@@ -64,7 +64,7 @@ def evidence_for(points, row, item, when):
     expected = (
         row["owner"],
         item["skill"],
-        "execute",
+        item["operation"],
         "training_attempt",
         row["outcome"],
         row["mapper_version"],

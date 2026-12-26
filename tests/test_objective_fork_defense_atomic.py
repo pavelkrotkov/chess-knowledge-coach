@@ -43,7 +43,7 @@ def _duplicate_worker_call(monkeypatch):
     db.close()
 
 
-def test_duplicate_worker_call_keeps_one_immutable_result(monkeypatch):
+def test_duplicate_worker_call_keeps_one_immutable_result(tmp_path, monkeypatch):
     from tests.fork_defense_daily import (
         daily_default,
         daily_rejected,
@@ -54,6 +54,9 @@ def test_duplicate_worker_call_keeps_one_immutable_result(monkeypatch):
     from tests.fork_defense_listing import history_work, mixed_page, rehearsal_links
     from tests.fork_defense_mastery import direct_replacement, source_replacement, source_review
     from tests.fork_defense_schedule import controls, round_trip, setup, stale
+    from tests.scheduled_review_defense import verify
+
+    verify(tmp_path, monkeypatch)
 
     # Restore the worker's fake engine before creating any browser fixtures.
     with monkeypatch.context() as patch:
