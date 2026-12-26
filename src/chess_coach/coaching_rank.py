@@ -2,13 +2,17 @@
 
 from typing import Any
 
+from .fork_import_support import coaching
 from .lesson_examples import representatives
 from .lesson_narrative import build
 
 
-def rank(db, learner, groups, history, *, check=None):
+def rank(db, learner, groups, history, *, check=None, excluded=None):
     candidates: list[dict[str, Any]] = []
     for key, items in groups.items():
+        # Player links can cross collection batches. Resolve the entire
+        # bounded group before counting games or choosing source examples.
+        items = coaching(db, items, check, excluded)
         games_seen = {item["game_key"] for item in items}
         if len(games_seen) < 2:
             continue

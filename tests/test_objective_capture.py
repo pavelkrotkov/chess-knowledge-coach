@@ -5598,9 +5598,10 @@ def _fork_capture_common_workflow(tmp_path, monkeypatch):
         family = "capture" if index % 2 == 0 else "fork"
         board = chess.Board(boards[family])
         game = chess.pgn.Game.from_board(board)
+        # The last two fork misses need independent opponents by the 39.5s cutoff.
         game.headers.update(
             White=LEARNER,
-            Black="fixture_opponent",
+            Black="fixture_opponent_b" if index == 39 else "fixture_opponent",
             WhiteElo="1200",
             BlackElo="1200",
             TimeControl="600+0",
@@ -5763,6 +5764,7 @@ def _fork_capture_common_workflow(tmp_path, monkeypatch):
         db, LEARNER, "common", root, one_family_cutoff.isoformat(), lambda: None
     )
     assert not one_family["options"] and one_family["fork"] is not None
+    assert one_family["fork"]["independent_games"] == 2
     assert one_family["fork"]["source_evidence_id"] in evidence["fork"]
     single = daily_plan(
         db,

@@ -8,6 +8,7 @@ from typing import TextIO, cast
 import chess.pgn
 
 from .db import Database
+from .fork_import_headers import local_override
 from .ingest_game import insert_game
 from .ingest_reader import RecordingReader, SilentGameBuilder
 from .ingest_syntax import validate_syntax
@@ -33,6 +34,12 @@ def ingest_pgn(
         raise
 
 
+def _override(source: str, record: str, explicit: str | None) -> str | None:
+    if source == "local" and explicit is None:
+        return local_override(record)
+    return explicit
+
+
 def ingest_in_transaction(
     db: Database,
     pgn: str | TextIO,
@@ -51,7 +58,9 @@ def ingest_in_transaction(
         seen += 1
         if raw_pgn_override is not None and seen > 1:
             raise ValueError("raw PGN override supports one game")
-        raw = raw_game(game, raw_pgn_override)
+        # Inspect each local record before serialization collapses its tags.
+        # Explicit overrides still describe exactly one game.
+        raw = raw_game(game, _override(source, record, raw_pgn_override))
         validate_game(game, source, raw)
         result = insert_game(db.connection, game, source, raw)
         for key in totals:

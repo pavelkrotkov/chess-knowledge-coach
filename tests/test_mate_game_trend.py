@@ -10,11 +10,11 @@ from chess_coach.web import create_app
 from tests.test_mate_proof import FEN
 
 
-def pgn(second, move, event="Synthetic", dated=True):
+def pgn(second, move, event="Synthetic", dated=True, *, black="fixture_b"):
     date = f'[UTCDate "2026.01.01"]\n[UTCTime "00:00:{second:02}"]\n' if dated else ""
     return f'''[Event "{event}"]
 [White "fixture_a"]
-[Black "fixture_b"]
+[Black "{black}"]
 {date}[SetUp "1"]
 [FEN "{FEN}"]
 [Result "1-0"]
@@ -1765,7 +1765,9 @@ def test_short_mate_background_samples_resume_and_detect_changes(tmp_path, monke
     for index in range(41):
         position = fen if index != 1 else "r3k3/7p/8/1N6/8/8/6P1/r6K w - - 0 1"
         move = "Kh2" if index == 1 else ("Kg1" if index % 2 else "Nc7+")
-        game = pgn(index, move).replace(FEN, position)
+        # Games 4 and 6 replay the same miss. A different clock alone is one game.
+        opponent = "fixture_c" if index == 5 else "fixture_b"
+        game = pgn(index, move, black=opponent).replace(FEN, position)
         ingest_pgn(matched, game.replace('[Result "1-0"]', '[TimeControl "600+0"]\n[Result "1-0"]'))
     monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", lambda _: Engine())
     config = PipelineConfig(
@@ -1835,6 +1837,7 @@ def test_short_mate_background_samples_resume_and_detect_changes(tmp_path, monke
         evidence.append(evidence_id)
     action = fork_action(matched, "fixture_a", "test", lambda: None)
     assert action and action["source"]["evidence_id"] in evidence
+    assert action["games"] == 2
     chosen = action["source"]["evidence_id"]
     matched.connection.execute(
         "INSERT INTO puzzle_corpora(version,source,checksum,state) VALUES('test','fixture','checksum','staging')"
