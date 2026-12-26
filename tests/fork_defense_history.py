@@ -302,6 +302,7 @@ def paged(db, evidence, patch):
 def shared(db, evidence, patch):
     from chess_coach import curriculum_unified_owned, fork_detector
     from chess_coach.objective_fork_contract import MISS_VERSION
+    from tests.fork_import_due import choice
     from tests.objective_fork_support import owned_fork
 
     client = browser(db)
@@ -325,8 +326,14 @@ def shared(db, evidence, patch):
     pgn = fixture.connection.execute("SELECT pgn FROM games").fetchone()[0]
     fixture.close()
     execution = source(db, pgn, fork_detector)
-    (_, form) = forms(get(client, "/library?family=fork"), START)
+    page = get(client, "/library?family=fork")
+    assert len(forms(page, START)) == 2
+    form = choice(page, "Practice and schedule this fork")
+    practice = choice(page, "Practice this fork (no schedule change)")
     assert form["key"] == execution and form["version"] == MISS_VERSION
+    assert practice["key"] == execution and practice["version"] == MISS_VERSION
+    assert form["training"] == "1" and form["snapshot"]
+    assert "training" not in practice and "snapshot" not in practice
     play(client, post(client, START, form), "b5d6")
     assert process(db, LEARNER)["outcomes"] == {"correct": 1}
 
