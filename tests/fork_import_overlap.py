@@ -18,15 +18,16 @@ from tests.fork_execution_support import LIBRARY, T, _forms, _integrity, _launch
 from tests.fork_import_games import SUBJECT, Game, add
 
 
-def overlap(tmp_path, patch):
-    for case in (_race, _settled, _queued):
-        Clock.at = T
-        with closing(Database(tmp_path / f"imports-{case.__name__}.sqlite")) as db:
-            db.initialize()
-            assert add(db, patch, Game(1)) == 1
-            assert add(db, patch, Game(1, sync=True)) == 2
-            case(db, patch)
-            _integrity(db)
+def overlap(tmp_path, patch, local):
+    with closing(Database(tmp_path / "seed-pair.sqlite")) as pair:
+        local.connection.backup(pair.connection)
+        assert add(pair, patch, Game(1, sync=True)) == 2
+        for case in (_race, _settled, _queued):
+            Clock.at = T
+            with closing(Database(tmp_path / f"imports-{case.__name__}.sqlite")) as db:
+                pair.connection.backup(db.connection)
+                case(db, patch)
+                _integrity(db)
 
 
 def _race(db, patch):

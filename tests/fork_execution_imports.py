@@ -1,6 +1,6 @@
 """Keep the first scheduled decision through a second, independent import route."""
 
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import timedelta
 
 import pytest
@@ -24,7 +24,27 @@ SYNC = Game(1, sync=True)
 PLAYER = Game(1, SITE + "abcd/white", override=True)
 
 
+@contextmanager
+def first_import(path, patch, game):
+    with closing(Database(path)) as seed:
+        seed.initialize()
+        assert add(seed, patch, game) == 1
+        yield seed
+
+
 def journeys(tmp_path, patch):
+    Clock.at = T.replace(microsecond=0)
+    # Only the first import is common. The next evidence key depends on
+    # whether the player has already earned a grade in this database.
+    with (
+        first_import(tmp_path / "seed-local.sqlite", patch, LOCAL) as local,
+        first_import(tmp_path / "seed-sync.sqlite", patch, SYNC) as sync,
+        first_import(tmp_path / "seed-player.sqlite", patch, PLAYER) as player,
+    ):
+        _journeys(tmp_path, patch, {LOCAL: local, SYNC: sync, PLAYER: player})
+
+
+def _journeys(tmp_path, patch, seeds):
     # Replay three points in time in each order. An ordinary reimport
     # can arrive after grading, before both offers, or while the worker
     # still owns a queued answer from the player-specific link.
@@ -38,8 +58,7 @@ def journeys(tmp_path, patch):
     ):
         Clock.at = T.replace(microsecond=0)
         with closing(Database(tmp_path / f"imports-{name}.sqlite")) as db:
-            db.initialize()
-            assert add(db, patch, first) == 1
+            seeds[first].connection.backup(db.connection)
             client = browser(db, SUBJECT)
             case(db, client, patch, second)
             # Identical text still has two source records. The player

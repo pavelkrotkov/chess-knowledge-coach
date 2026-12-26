@@ -10,6 +10,7 @@ from tests.fork_execution_cli import journey
 from tests.fork_execution_entries import daily_library
 from tests.fork_execution_history import _legacy, _stale
 from tests.fork_execution_identity import identities
+from tests.fork_execution_imports import LOCAL, first_import
 from tests.fork_execution_imports import journeys as imports
 from tests.fork_execution_manual import manual
 from tests.fork_execution_race import _workflow
@@ -35,8 +36,11 @@ def overlap(tmp_path, patch, capsys):
     for case in ("verified", "queued"):
         cases[case] = partial(_stale, patch=patch, case=case)
     _exercise(tmp_path, patch, cases)
-    import_overlap(tmp_path, patch)
-    controls(tmp_path, patch)
+    # Keep the full precision clock for both groups, separate from journeys.
+    Clock.at = T
+    with first_import(tmp_path / "seed-overlap.sqlite", patch, LOCAL) as local:
+        import_overlap(tmp_path, patch, local)
+        controls(tmp_path, patch, local)
 
 
 def journeys(tmp_path, patch):

@@ -17,7 +17,7 @@ from tests.fork_execution_support import LIBRARY, T, _forms, _integrity, _launch
 from tests.fork_import_games import OTHER, SITE, SUBJECT, Game, add
 
 
-def controls(tmp_path, patch):
+def controls(tmp_path, patch, local):
     for name, first, second, case in (
         ("distinct", Game(1), Game(1, OTHER, sync=True), _distinct),
         ("conflict", Game(1), Game(2, OTHER, game_id="AbCd1234"), _disputed),
@@ -27,8 +27,11 @@ def controls(tmp_path, patch):
     ):
         Clock.at = T
         with closing(Database(tmp_path / f"imports-{name}.sqlite")) as db:
-            db.initialize()
-            assert add(db, patch, first) == 1
+            if first == Game(1):
+                local.connection.backup(db.connection)
+            else:
+                db.initialize()
+                assert add(db, patch, first) == 1
             assert add(db, patch, second) == 2
             _launch(db, "first")
             case(db, patch)
