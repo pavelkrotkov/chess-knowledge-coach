@@ -81,6 +81,22 @@ def _check(db, owner, source, family, change):
 
 
 def owned(tmp_path, monkeypatch):
+    from tests.scheduled_review_priority import priority
+
+    priority(tmp_path, monkeypatch)
+
+    # A longer game can exceed the allowance on its own. With only one
+    # exercise there is no alternate order to offer.
+    with monkeypatch.context() as patch:
+        db, source = owned_fork(tmp_path / "longer.sqlite", patch, "f6g5", with_history=True)
+        try:
+            _complete(db, SUBJECT, source, MISS_VERSION, ("b5d6", "b5d6"), patch)
+            page = client_for(db.path, SUBJECT)()
+            assert "The lookup limit prevented some checks" in page
+            assert "2 unknown" in page and "/unified/" not in page and "check_first" not in page
+        finally:
+            db.close()
+
     # Each mutation starts from independent source, certificate and history
     # files. Keep the fake analysis engine scoped to the current example.
     for case, change in (

@@ -1,6 +1,7 @@
 """Describe observed scheduled completions, independently of capture availability."""
 
 from .scheduled_review_history import history, windows
+from .scheduled_review_priority import prioritize
 from .scheduled_review_receipts import completion
 
 INVALID = (
@@ -63,9 +64,10 @@ def _compare(valid, previous, cutoff):
     return first, sorted(pairs, key=lambda entry: entry["when"], reverse=True)
 
 
-def report(points, subject):
+def report(points, subject, requested=()):
     sessions, rows, limited, cutoff = windows(points.db, subject)
     attempts, previous = history(rows)
+    sessions, choices, selected = prioritize(points, subject, sessions, requested)
     valid, assisted, pending, outside = _receipts(points, subject, sessions, attempts)
     first, pairs = _compare(valid, previous, cutoff)
     early = sum(pair["early"] for pair in pairs)
@@ -73,6 +75,9 @@ def report(points, subject):
     # counts receipts outside the attempt window or the lookup allowance.
     receipts = len(sessions) - outside - pending
     return dict(
+        choices=choices,
+        selected=selected,
+        invalid_choice=bool(requested) and not selected,
         inspected=len(sessions),
         receipts=receipts,
         limited=limited,

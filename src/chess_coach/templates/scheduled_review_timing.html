@@ -1,6 +1,25 @@
 <section aria-labelledby="review-timing">
 <h3 id="review-timing">When you completed scheduled practice</h3>
 {% if timing %}
+{% if timing.invalid_choice %}
+<p role="alert">That exercise is unavailable in this history. Checks ran in the default order.</p>
+{% endif %}
+{% if timing.choices and (timing.lookups or timing.selected) %}
+<p>Choose which repeated exercise to check first. Each check reads your recent history again with the same limits. Other comparisons may become unknown.</p>
+<form method="get" action="{{ url_for('related_capture.plan', _anchor='review-timing') }}">
+<label for="check-first">Exercise to check first</label>
+<select id="check-first" name="check_first" required>
+{% if not timing.selected %}<option value="" selected disabled>Choose an exercise</option>{% endif %}
+{% for key, label in timing.choices.items() %}
+<option value="{{ key }}"{% if timing.selected == key %} selected{% endif %}>{{ loop.index }}. {{ label }}</option>
+{% endfor %}
+</select>
+<button type="submit">Check timing</button>
+</form>
+{% if timing.selected %}
+<p>Checked first · {{ timing.choices[timing.selected] }}. <a href="{{ url_for('related_capture.plan', _anchor='review-timing') }}">Restore default order</a></p>
+{% endif %}
+{% endif %}
 {% if timing.pairs %}
 <p>{{ timing.pairs|length }} comparable completion{{ "s" if timing.pairs|length != 1 }} from {{ timing.pairs[-1].when.date() }} through {{ timing.pairs[0].when.date() }} (UTC). {{ timing.early }} before due and {{ timing.on_time }} on or after due.</p>
 <ul>
