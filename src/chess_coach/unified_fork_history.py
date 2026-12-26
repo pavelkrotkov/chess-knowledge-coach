@@ -4,6 +4,7 @@ from time import monotonic
 
 from .tactical_course_budget import SLICE_SECONDS
 from .unified_fork_attempt import classify
+from .unified_fork_imports import competing
 from .unified_fork_receipt import timestamp
 
 # Neither table has an item index. Bound the input before filtering as well as
@@ -65,9 +66,32 @@ def _after(previous, started):
         raise ValueError("overlapping fork grades")
 
 
+class ScheduledElsewhere(ValueError):
+    """A new source cannot take ownership of another import's schedule."""
+
+
+def check_imports(db, reference, until=None, *, enrolled=False):
+    if until is None:
+        until = monotonic() + SLICE_SECONDS
+
+    def check():
+        if monotonic() >= until:
+            raise TimeoutError
+
+    duplicate = competing(db, reference, MAX_ROWS, check)
+    check()
+    if duplicate:
+        # Two durable cards need reconciliation. A provisional second
+        # item just rolls back, leaving the ordinary Daily path intact.
+        if enrolled:
+            raise ValueError("overlapping import schedules")
+        raise ScheduledElsewhere("Already scheduled from another import. Check the Daily plan.")
+
+
 def history(db, card, *, creating=False, grading=False):
     until = monotonic() + SLICE_SECONDS
     rows, full = _bounded_history(db, card, grading)
+    check_imports(db, card["source_ref"], until, enrolled=bool(rows))
     grades, active = _collect(db, rows, until)
     # A fresh ID can resolve to the sole active attempt without inserting.
     if full and creating and not active:

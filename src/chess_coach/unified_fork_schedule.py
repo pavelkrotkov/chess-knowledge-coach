@@ -3,7 +3,7 @@
 import sqlite3
 
 from .objective_fork_contract import is_miss_source
-from .unified_fork_history import history
+from .unified_fork_history import ScheduledElsewhere, history
 from .unified_fork_receipt import timestamp
 from .unified_session_state import now, view
 from .unified_training_owned_fork import binding
@@ -28,6 +28,8 @@ def inspect_card(db, item_id, *, start=None, as_of=None, grading=False):
         if active and active[2] < due:
             raise ValueError("attempt opened early")
         opened = timestamp(start) if start else current
+    except ScheduledElsewhere as error:
+        raise ForkUnavailable(str(error)) from None
     except TimeoutError:
         raise ForkUnavailable("Fork history check timed out. Refresh and retry.") from None
     except (ValueError, TypeError, AttributeError, KeyError, IndexError, sqlite3.Error):
