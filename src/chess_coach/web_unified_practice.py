@@ -15,6 +15,7 @@ from .objective_pawn_continue import append_reply as append_pawn_reply
 from .objective_promotion_continue import append_reply as append_promotion_reply
 from .objective_short_history import append_reply
 from .unified_fork_schedule import ForkUnavailable
+from .unified_promotion_turn import browser_event
 from .unified_session_events import show
 from .unified_sessions import start
 from .web_board import board_rows
@@ -93,6 +94,6 @@ def show_page(attempt=None, encoded=None):
         step=index,
         at_current=index == len(steps) - 1,
         board_label="Chess position; learner plays " + state["learner_color"] + " at the bottom",
-        event=secrets.token_urlsafe(24),
+        event=browser_event(state),
         notice=session.pop("unified_notice", None),
     )

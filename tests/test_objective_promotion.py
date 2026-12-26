@@ -2,6 +2,8 @@
 
 import json
 import re
+from collections import Counter
+from datetime import UTC, datetime
 from pathlib import Path
 
 import chess
@@ -286,8 +288,16 @@ def test_imported_source_queues_exemplar_and_resumes_every_defense(tmp_path, mon
     assert (
         db.connection.execute("SELECT COUNT(*) FROM mastery_states").fetchone()[0] == mastery_before
     )
-    _canonical_learning_workflow(db, client, headers, monkeypatch)
-    _canonical_forced_workflow(db, client, headers, monkeypatch)
+    # Exercise real Daily forms against both the pinned catalog alone and
+    # the interleaved fork, public mate and promotion curriculum.
+    with monkeypatch.context() as patch:
+        _scheduled_journey(tmp_path, patch, mixed=False)
+    with monkeypatch.context() as patch:
+        _scheduled_journey(tmp_path, patch, mixed=True)
+    with monkeypatch.context() as patch:
+        _canonical_learning_workflow(db, client, headers, patch)
+    with monkeypatch.context() as patch:
+        _canonical_forced_workflow(db, client, headers, patch)
 
 
 def _canonical_learning_workflow(db, client, headers, monkeypatch):
@@ -423,11 +433,17 @@ def _canonical_learning_workflow(db, client, headers, monkeypatch):
         )
 
     # Every legal choice of promotion piece is a success, not a winning claim.
+    # Rehearsals can still queue four answers at once. For scheduled
+    # learning each piece needs a real, separate review interval.
+    _batch_rehearsal(db)
+    outcomes = Counter()
     for piece in "qrbn":
         attempt = "piece-" + piece
         enrolled("direct-white", attempt)
         submit(db, attempt, SUBJECT, event_id="answer", move="a7a8" + piece)
-    assert process(db, SUBJECT, limit=4)["outcomes"] == {"correct": 4}
+        outcomes.update(process(db, SUBJECT, limit=4)["outcomes"])
+        _advance(db, attempt, monkeypatch)
+    assert outcomes == {"correct": 4}
     for piece in "qrbn":
         assert show(db, "piece-" + piece, SUBJECT)["learning"]["outcome"] == "success"
 
@@ -473,6 +489,9 @@ def _canonical_learning_workflow(db, client, headers, monkeypatch):
     ).fetchone()[0]
     assert event_time == review_time
 
+    # Mixed-case identities share a scheduler card. The lower-case client
+    # can start its own session only when that card reopens.
+    _advance(db, "mixed-owner", monkeypatch, "Fixture_Learner")
     enrolled("direct-black", "cancelled-learning")
     submit(db, "cancelled-learning", SUBJECT, event_id="answer", move="a2a1q")
     cancel(db, SUBJECT, "cancelled-learning", "answer")
@@ -668,6 +687,9 @@ def _canonical_forced_workflow(db, client, headers, monkeypatch):
         ON c.training_attempt_id=t.id WHERE c.attempt_id='forced-root-miss'"""
     ).fetchone()[0]
     assert root_time == root_review_time
+    # A failed root spends the interval too. Exercise the separate final
+    # miss on the next review of this same item.
+    _advance(db, "forced-root-miss", monkeypatch)
 
     start(
         db,
@@ -697,6 +719,7 @@ def _canonical_forced_workflow(db, client, headers, monkeypatch):
     from chess_coach.mastery_unified_training import training_context
     from chess_coach.objective_publication import cancel
 
+    _advance(db, reopened, monkeypatch)
     start(
         db,
         attempt_id="forced-cancelled",
@@ -724,3 +747,56 @@ def _canonical_forced_workflow(db, client, headers, monkeypatch):
     with monkeypatch.context() as patch:
         patch.setattr("chess_coach.plan_promotion_catalog.TASKS", "0" * 64)
         assert training_context(db, evidence) == (None, "invalid_training_lineage")
+
+
+def _batch_rehearsal(db):
+    for piece in "qrbn":
+        attempt = "batch-" + piece
+        begin(db, "direct-white", attempt)
+        submit(db, attempt, SUBJECT, event_id="answer", move="a7a8" + piece)
+    assert process(db, SUBJECT, limit=4)["outcomes"] == {"correct": 4}
+    for piece in "qrbn":
+        assert "learning" not in show(db, "batch-" + piece, SUBJECT)
+
+
+def _scheduled_journey(tmp_path, patch, mixed):
+    from chess_coach.web import create_app
+    from tests.promotion_direct import _direct_daily
+    from tests.promotion_due import _reopen
+    from tests.promotion_forced import _forced_daily
+    from tests.promotion_forms import ORIGIN, _clock
+    from tests.promotion_mixed import _mate_control, mixed_db, mixed_offers
+
+    at = datetime(2026, 1, 1, tzinfo=UTC)
+    path = tmp_path / f"daily-{mixed}.sqlite"
+    db = mixed_db(path, patch, tmp_path) if mixed else setup_db(path)
+    _clock(patch, at)
+    app = create_app(
+        db_path=path,
+        subject=SUBJECT,
+        actor="fixture",
+        corpus="fixture",
+        login="fixture",
+        origin=ORIGIN,
+        project_root=tmp_path,
+    )
+    # Cookies and event IDs are independent. Both logins address exactly
+    # the same learner through separate request-scoped database connections.
+    first, second = app.test_client(), app.test_client()
+    if mixed:
+        mixed_offers(first)
+    attempt, immediate = _direct_daily(db, first, second, patch, at)
+    _forced_daily(db, first, second, patch, at)
+    _reopen(db, first, second, patch, attempt, immediate)
+    if mixed:
+        _mate_control(db, first)
+    db.close()
+
+
+def _advance(db, attempt, patch, subject=SUBJECT):
+    from tests.promotion_forms import _clock
+
+    # Take the stored due from FSRS instead of predicting intervals for
+    # later grades. Every attempt keeps its own immutable receipt.
+    due = show(db, attempt, subject)["learning"]["due"]
+    _clock(patch, datetime.fromisoformat(due))

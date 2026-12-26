@@ -109,4 +109,9 @@ def complete(db, attempt_id, subject, *, event_id=None, policy=default_policy):
             if previous["request_hash"] != fingerprint:
                 raise ValueError("completion conflicts with the recorded request")
             return json.loads(previous["response_json"])
+        from .unified_promotion_schedule import SOURCES, authorize
+
+        # Historical receipts remain replayable after later reviews.
+        if policy.SOURCE in SOURCES:
+            authorize(db, row, item["item_id"], event)
         return _save(db, row, item, event, fact, assisted, fingerprint, policy)
