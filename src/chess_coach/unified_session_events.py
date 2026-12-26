@@ -88,7 +88,9 @@ def _record(db, row, event_id, kind, move):
     # Existing event retries are returned before this new-assistance guard.
     if kind == "hint" and (created_waiting(row) or discovery_mate(row)):
         raise ValueError("answer before requesting assistance")
+    from . import unified_promotion_turn
     from .unified_fork_schedule import before_event
 
     before_event(db, row)
+    unified_promotion_turn.before_event(db, row, event_id)
     return record(db, row, event_id, kind, move)

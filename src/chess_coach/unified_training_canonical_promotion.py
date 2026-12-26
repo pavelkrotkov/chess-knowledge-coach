@@ -42,7 +42,8 @@ def binding(db, row, *, forced=False):
         return None
     collection(db)
     item = db.connection.execute(
-        """SELECT e.subject,i.source_type,i.source_ref,i.skill,i.operation,e.item_id
+        """SELECT e.subject,i.source_type,i.source_ref,i.skill,i.operation,e.item_id,
+        i.due,i.last_review
         FROM unified_training_enrollments e JOIN training_items i ON i.id=e.item_id
         WHERE e.attempt_id=?""",
         (row["attempt_id"],),

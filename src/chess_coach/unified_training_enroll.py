@@ -1,6 +1,7 @@
 """Bind newly created qualified attempts to an owner-specific review item."""
 
 from . import unified_defense_schedule as defense
+from . import unified_promotion_schedule as promotion
 from .learner_identity import normalize_identity
 from .unified_session_state import now
 from .unified_training_enroll_policy import policy
@@ -13,32 +14,35 @@ def enroll(db, row, *, training, item_id, created, goal, defense_cursor=None):
     if db.compat32:
         raise ValueError("new qualified mate training is unavailable")
     if existing(db, row, training, item_id):
-        from .unified_fork_schedule import reopen
+        if fork_source(row):
+            from .unified_fork_schedule import reopen
 
-        return reopen(db, row) if fork_source(row) else None
+            return reopen(db, row)
+        return promotion.reopen(db, row)
     source, skill = policy(row, goal, training, created)
-    from .unified_training_canonical_promotion import FORCED_SOURCE, SOURCE
-
-    if source in {SOURCE, FORCED_SOURCE}:
-        from .plan_promotion_catalog import collection
-
-        collection(db)
     subject = normalize_identity(row["subject"])
     if subject is None:
         raise ValueError("training requires a learner identity")
     item_id = _item(db, row, item_id, source, skill, defense_cursor)
-    # Resolve the item even for Library and CLI starts without an ID.
-    # A resume returns before a second enrollment can be inserted.
-    if source == FORK_SOURCE:
-        from .unified_fork_schedule import admit
-
-        resumed = admit(db, row, item_id, created=True)
-        if resumed:
-            return resumed
+    resumed = _resume(db, row, item_id, source)
+    if resumed is not None:
+        return resumed
     db.connection.execute(
         "INSERT INTO unified_training_enrollments VALUES(?,?,?,?)",
         (row["attempt_id"], item_id, subject, now()),
     )
+
+
+def _resume(db, row, item_id, source):
+    # Both explicit reviews and new offers resolve to the same item.
+    # Resume before writing another immutable enrollment.
+    if source == FORK_SOURCE:
+        from .unified_fork_schedule import admit
+
+        return admit(db, row, item_id, created=True)
+    if source in promotion.SOURCES:
+        return promotion.admit(db, row, item_id)
+    return None
 
 
 def _item(db, row, item_id, source, skill, defense_cursor):

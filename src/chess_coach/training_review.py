@@ -20,6 +20,15 @@ def review_item_in_transaction(
 ) -> dict[str, object]:
     if not db.connection.in_transaction:
         raise RuntimeError("scheduling requires a transaction")
+    from .unified_training_canonical_promotion import FORCED_SOURCE, SOURCE
+
+    # A manual rating has no promotion proof or completion receipt.
+    if db.connection.execute(
+        """SELECT 1 FROM training_items WHERE id=? AND source_type IN (?,?)
+        AND skill='promotion' AND operation='execute'""",
+        (item_id, SOURCE, FORCED_SOURCE),
+    ).fetchone():
+        raise ValueError("complete the scheduled promotion through verified practice")
     from .unified_training_owned_fork import SOURCE
 
     # Check after acquiring the write transaction, including for nested manual

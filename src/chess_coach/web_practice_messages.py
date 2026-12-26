@@ -1,7 +1,14 @@
 """Describe practice feedback without revealing hidden lines."""
 
+from .objective_promotion_contract import OBJECTIVES
+
 
 def move_notice(feedback, objective=None):
+    if objective in OBJECTIVES:
+        if feedback == "objective_verified":
+            return "The promotion objective was met."
+        if feedback == "incorrect":
+            return "This move did not meet the promotion objective."
     if feedback == "objective_verified" and objective in {
         "capture_named_target",
         "bounded_material_gain",
