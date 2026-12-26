@@ -66,6 +66,7 @@ def _candidate(report, snapshot):
         "due": None,
         "source_type": "own-game",
         "source_version": MISS_VERSION,
+        "snapshot": snapshot_hash(snapshot),
         "source_key": str(source["evidence_id"]),
         "source_evidence_id": source["evidence_id"],
         "source_review": provenance["review_status"],

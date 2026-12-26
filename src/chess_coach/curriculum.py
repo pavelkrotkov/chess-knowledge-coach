@@ -3,7 +3,7 @@
 from datetime import datetime
 
 from .curriculum_cursor import new_state as new_state
-from .curriculum_defense_reference import navigation
+from .curriculum_defense_reference import navigation as defense_navigation
 from .curriculum_request import prior, validate_plan_request
 from .curriculum_snapshot import plan_snapshot
 from .db import Database
@@ -86,3 +86,16 @@ def _budget(db, project_root):
     if db.compat32 or db.connection.in_transaction:
         return None
     return BrowserBudget(db, project_root=project_root)
+
+
+def navigation(db, page, subject):
+    # The due scan has already matched the current source and inspected the
+    # enrollment in this snapshot. Keep links out of signed selection state.
+    scan = page["scan"]
+    if checks := scan.pop("fork_checks", None):
+        scan["fork_attempts"] = [
+            {"attempt": attempt, "action": action}
+            for owner, attempt, action in checks
+            if owner == subject
+        ]
+    return defense_navigation(db, page, subject)

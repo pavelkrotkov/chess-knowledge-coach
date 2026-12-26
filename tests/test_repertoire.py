@@ -5812,6 +5812,7 @@ def _conditional_fit_workflow(
                 "version",
                 "key",
                 "training",
+                "snapshot",
                 "window_offer",
                 "opening_token",
                 "opening_window_cursor",

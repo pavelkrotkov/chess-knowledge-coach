@@ -5,13 +5,17 @@ from .learner_identity import normalize_identity
 from .unified_session_state import now
 from .unified_training_enroll_policy import policy
 from .unified_training_item import existing, training_item
+from .unified_training_owned_fork import SOURCE as FORK_SOURCE
+from .unified_training_owned_fork import is_source as fork_source
 
 
 def enroll(db, row, *, training, item_id, created, goal, defense_cursor=None):
     if db.compat32:
         raise ValueError("new qualified mate training is unavailable")
     if existing(db, row, training, item_id):
-        return
+        from .unified_fork_schedule import reopen
+
+        return reopen(db, row) if fork_source(row) else None
     source, skill = policy(row, goal, training, created)
     from .unified_training_canonical_promotion import FORCED_SOURCE, SOURCE
 
@@ -23,6 +27,14 @@ def enroll(db, row, *, training, item_id, created, goal, defense_cursor=None):
     if subject is None:
         raise ValueError("training requires a learner identity")
     item_id = _item(db, row, item_id, source, skill, defense_cursor)
+    # Resolve the item even for Library and CLI starts without an ID.
+    # A resume returns before a second enrollment can be inserted.
+    if source == FORK_SOURCE:
+        from .unified_fork_schedule import admit
+
+        resumed = admit(db, row, item_id, created=True)
+        if resumed:
+            return resumed
     db.connection.execute(
         "INSERT INTO unified_training_enrollments VALUES(?,?,?,?)",
         (row["attempt_id"], item_id, subject, now()),
@@ -44,7 +56,7 @@ def enroll_if_requested(
     if expected_snapshot is not None and row["snapshot_hash"] != expected_snapshot:
         raise ValueError("practice source changed")
     if training or item_id is not None:
-        enroll(
+        return enroll(
             db,
             row,
             training=training,

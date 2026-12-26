@@ -29,6 +29,7 @@ def candidate(db, row, ref, *, check=None):
             "source_key": ref[1],
             "prompt_fen": source["prompt_fen"],
             "prompt_key": " ".join(board.fen(en_passant="fen").split()[:4]),
+            "snapshot": ref[2],
             "skill": "fork",
             "operation": "execute",
             "objective": "Execute the named fork.",

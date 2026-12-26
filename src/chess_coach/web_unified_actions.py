@@ -11,11 +11,13 @@ from flask import (
     url_for,
 )
 
+from .unified_fork_schedule import ForkUnavailable
 from .unified_session_events import hint, show, submit
 from .web_db import database
 from .web_move_history import unified_input_fen
 from .web_move_input import normalize_move
 from .web_practice_messages import move_notice
+from .web_unified_identity import check_form
 from .web_unified_reveal import reveal_action
 
 unified_practice = Blueprint("unified_practice", __name__)
@@ -31,8 +33,7 @@ def _current():
 @unified_practice.post("/unified/move")
 def move():
     attempt = _current()
-    if request.form.get("attempt") != attempt:
-        abort(409)
+    check_form(attempt)
     try:
         state = show(database(), attempt, current_app.config["SUBJECT"])
         event = request.form.get("event", "")
@@ -49,6 +50,8 @@ def move():
             event_id=event,
             move=move_text,
         )
+    except ForkUnavailable as error:
+        return render_template("error.html", message=str(error)), 400
     except ValueError:
         return render_template("error.html", message="The practice attempt has changed."), 400
     # A queued assessment remains distinct from an ungraded rehearsal.
@@ -65,8 +68,7 @@ def move():
 @unified_practice.post("/unified/hint")
 def request_hint():
     attempt = _current()
-    if request.form.get("attempt") != attempt:
-        abort(409)
+    check_form(attempt)
     try:
         result = hint(
             database(),
@@ -90,10 +92,11 @@ def complete_learning():
     from .unified_training_complete import complete
 
     attempt = _current()
-    if request.form.get("attempt") != attempt:
-        abort(409)
+    check_form(attempt)
     try:
         complete(database(), attempt, current_app.config["SUBJECT"])
+    except ForkUnavailable as error:
+        return render_template("error.html", message=str(error)), 400
     except ValueError:
         return render_template("error.html", message="The learning update is unavailable."), 400
     return redirect(url_for("unified_practice.show_page", attempt=attempt), code=303)

@@ -114,7 +114,7 @@ def start(
         row = session_row(db, attempt_id, subject)
         from .unified_training_enroll import enroll_if_requested
 
-        enroll_if_requested(
+        resumed = enroll_if_requested(
             db,
             row,
             training=training,
@@ -131,8 +131,7 @@ def start(
         # A worker can publish a certificate while this enrollment is in progress.
         finish_due(db, due_scope)
         _window_time(window, db, capture)
-        db.connection.commit()
-        return result
+        return _finish(db, result, resumed)
     except BaseException:
         db.connection.rollback()
         raise
@@ -181,3 +180,12 @@ def _create(
             now(),
         ),
     )
+
+
+def _finish(db, result, resumed):
+    if resumed:
+        # Discard the provisional session and any incidental revision changes.
+        db.connection.rollback()
+        return resumed
+    db.connection.commit()
+    return result

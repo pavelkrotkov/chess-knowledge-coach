@@ -7,7 +7,11 @@ def answer(db, row, event_id):
         WHERE attempt_id=? ORDER BY rowid DESC LIMIT 1""",
         (row["attempt_id"],),
     ).fetchone()
-    if not event or event["kind"] != "move" or (event_id and event["event_id"] != event_id):
+    if (
+        not event
+        or event["kind"] != "move"
+        or (event_id is not None and event["event_id"] != event_id)
+    ):
         raise ValueError("fork answer does not match")
     return event
 

@@ -3,7 +3,7 @@
 Update this registry alongside the feature and its behavioral tests.
 """
 
-REGISTRY_VERSION = "1.108.0"
+REGISTRY_VERSION = "1.109.0"
 
 CAPABILITIES = (
     {
@@ -228,7 +228,7 @@ CAPABILITIES = (
         "area": "Training",
         "name": "Related pawn and knight fork execution",
         "status": "supported",
-        "details": "Current owned qualified fork execution observations retrieve unfamiliar examples with a first-move fork and original-target capture in the legal supplied line. Fork prevention and later-timing forks remain unsupported; supplied lines do not prove all defenses.",
+        "details": "A qualified pawn or knight fork from your own games can lead to unfamiliar examples. In this execution exercise the first move plays the fork and the supplied line captures an original target. This exercise excludes prevention and later forks. Supplied lines do not prove every defense.",
     },
     {
         "id": "pawn_structure_lessons",
@@ -375,7 +375,7 @@ CAPABILITIES = (
         "area": "Skill coverage",
         "name": "Bounded fork defense observations",
         "status": "observation-only",
-        "details": "A positional standstill prefilter is paired with a legal history-preserving alternative or recorded fork line and bounded material proof. Equivalent quiet defenses may be observed; checks, capturing defenses, promotions, unresolved counterplay and unproven forks remain ambiguous. Version 1.0.0 success and failure observations for noncapturing knight fork threats may qualify for mastery after review and current source checks; other defense observations remain ineligible and fork-defense practice is unsupported.",
+        "details": "After a positional screen, a legal alternative or recorded line must confirm the threat with bounded material proof. Only version 1.0.0 success or failure observations for noncapturing knight forks may qualify for mastery after review and current source checks. When the threat already exists in a qualifying position from your own game, you can practice a quiet defense against the anchored knight fork. Unreviewed evidence is provisional. In related exercises, supplied lines illustrate possible defenses. Later play remains unknown. Checks, captures, promotions and unresolved counterplay stay ungraded.",
     },
     {
         "id": "manual_deep_selection",
@@ -431,7 +431,7 @@ CAPABILITIES = (
         "area": "Training",
         "name": "Multi-skill adaptive curriculum",
         "status": "planned",
-        "details": "The plan schedules mate-in-one and can offer an advisory capture next step, including a bounded search for the same comparison context. Broader multi-skill scheduling, prerequisites and difficulty adaptation remain planned.",
+        "details": "The daily plan schedules mate-in-one reviews and can suggest a capture after a bounded search for a similar context. Playing a missed fork and preventing a pre-existing knight fork are separate exercises. In the library you can schedule an anchored knight-fork defense after rechecking a qualifying position from your own game. Resume an open attempt or check pending verification. A verified, unassisted defense earns one grade per scheduled attempt. The daily plan offers the review when due. Scheduling is unavailable in compatibility mode. Assisted attempts receive no grade. Practice evidence is provisional and does not establish mastery. General multi-skill scheduling, prerequisites and difficulty adaptation remain planned.",
     },
     {
         "id": "mastery_v2",
@@ -494,7 +494,7 @@ CAPABILITIES = (
         "area": "Publication",
         "name": "One private coaching Study",
         "status": "supported",
-        "details": "An operator can prepare source-rechecked capture, protection and mate coaching as five annotated chapters and publish one private Study with verified ownership, privacy and content. A separately versioned tactical course can include source-checked recurring forks with ungraded worked lines and an in-app assessment link. Multi-course management remains planned.",
+        "details": "An operator can prepare five annotated chapters on capture, protection and mate after rechecking sources, then publish one private Study with verified ownership, privacy and content. The separately versioned tactical course has a variable chapter count and its own publication receipt to verify. It can include source-checked recurring forks, ungraded worked lines and an in-app assessment link. Multi-course management remains planned.",
     },
 )
 

@@ -35,6 +35,12 @@ def show(db, attempt_id, subject, *, previous_cursor=None):
         from .unified_training_view import for_show
 
         for_show(db, row, result, previous_cursor=previous_cursor)
+        # Assisted retries start another scheduled attempt from a rendered
+        # receipt. Bind that form to the same reviewed source as Daily.
+        from .objective_fork_contract import is_miss_source
+
+        if is_miss_source(row) and result.get("learning", {}).get("assistance") == "assisted":
+            result["retry_snapshot"] = row["snapshot_hash"]
     return result
 
 
@@ -82,4 +88,7 @@ def _record(db, row, event_id, kind, move):
     # Existing event retries are returned before this new-assistance guard.
     if kind == "hint" and (created_waiting(row) or discovery_mate(row)):
         raise ValueError("answer before requesting assistance")
+    from .unified_fork_schedule import before_event
+
+    before_event(db, row)
     return record(db, row, event_id, kind, move)
