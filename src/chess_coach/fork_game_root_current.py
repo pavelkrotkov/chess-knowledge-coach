@@ -3,7 +3,7 @@
 import chess
 
 from .capture_game_root_current import _game
-from .fork_game_counts import sample
+from .fork_game_counts import fully_checked, sample
 from .fork_game_scope import bind_root, roots
 from .related_fork_geometry import features
 
@@ -32,6 +32,7 @@ def _turn(turn, context, board):
 
     return {
         **turn,
+        "fully_checked": fully_checked(turn),
         "roots": [_root(board, root) for root in turn["roots"]],
         "material": _material(board),
         "phase": _phase(board),

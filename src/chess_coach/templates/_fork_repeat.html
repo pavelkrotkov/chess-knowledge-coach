@@ -1,0 +1,26 @@
+<section>
+<h3>Practice from your games</h3>
+{% set pair = report.repeat %}
+{% if pair %}
+<p><a href="{{ url_for('views.decision_detail', position_id=pair.source.position_id) }}">Source decision in game {{ pair.source.game_id }}</a></p>
+{% if pair.ordered %}
+<p><strong>Same position · {{ pair.successes }} of 2 successful</strong> across two consecutive unassisted grades.</p>
+{% if pair.due %}<p>You reviewed when due. The first receipt set the review for {{ pair.grades[0].due.isoformat() }}. You started again at {{ pair.grades[1].start.isoformat() }}.</p>
+{% else %}<p>The second attempt started before the saved review time.</p>{% endif %}
+{% else %}<p>Two verified grades are available. The first receipt did not clearly precede the other start, so review timing is uncertain.</p>{% endif %}
+<ul>
+{% for grade in pair.grades %}
+<li><a href="{{ url_for('unified_practice.show_page', attempt=grade.attempt) }}">Attempt {{ loop.index }}</a> · Answered {{ grade.answer.isoformat() }} · Verified {{ "correct" if grade.success else "incorrect" }} without help</li>
+{% endfor %}
+</ul>
+{% if pair.later %}
+{% set game = pair.later %}
+<h4>One opportunity in a different game</h4>
+<p>Game {{ game.game }} has a recorded start of {{ game.start.isoformat() }}, after the repeated answer. The time of the move is unknown.</p>
+<p><a href="{{ url_for('views.decision_detail', position_id=game.position) }}">{{ {"played": "Played a proved fork", "miss": "Verified miss", "pending": "Comparison pending", "unresolved": "Comparison unresolved"}[game.status] }}</a> · {{ game.opportunities }} proved {{ "opportunity" if game.opportunities == 1 else "opportunities" }} in {{ game.eligible }} checked learner {{ "turn" if game.eligible == 1 else "turns" }}. All eligible turns in this game were checked.</p>
+<p>This example shows timing only. It cannot establish a training effect, improvement or mastery.</p>
+{% elif pair.ordered %}<p>No separate game example could be verified. It requires a distinct history, a recorded start after the answer and a checked decision with a proved fork.</p>{% endif %}
+{% else %}
+<p>No verified pair to show. This check uses up to 200 recent sessions and requires two unassisted grades with complete records on the same current exercise.</p>
+{% endif %}
+</section>
