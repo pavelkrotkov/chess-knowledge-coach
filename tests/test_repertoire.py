@@ -4969,11 +4969,40 @@ def test_repertoire_transpositions_colors_refresh_and_privacy(
         == 404
     )
     # Recompute the checked-in graph pin from the checksum-verified bundled data.
+    from pathlib import Path
+
+    from chess_coach import opening_snapshot
     from chess_coach.opening_snapshot import GRAPH_SHA256, import_snapshot
 
     reference = Database(":memory:")
     reference.initialize()
-    assert import_snapshot(reference) == 3865
+    snapshot_dir = Path(opening_snapshot.__file__).parent / "data" / "openings"
+    files = [snapshot_dir / f"{letter}.tsv" for letter in "abcde"]
+    reads = []
+    original_open = Path.open
+
+    def open_snapshot(path, mode="r", *args, **kwargs):
+        if path in files:
+            reads.append(path)
+            # The last file changes immediately after its first real read.
+            if path == files[-1] and reads.count(path) > 1:
+                changed = "eco\tname\tpgn\nE00\tSubstituted\t1. e4\n"
+                return io.BytesIO(changed.encode()) if "b" in mode else io.StringIO(changed)
+        return original_open(path, mode, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "open", open_snapshot)
+        assert import_snapshot(reference) == 3865
+        assert reads == files
+        statements = []
+        reference.connection.set_trace_callback(statements.append)
+        try:
+            with pytest.raises(ValueError, match=r"opening snapshot checksum mismatch: e\.tsv"):
+                import_snapshot(reference)
+        finally:
+            reference.connection.set_trace_callback(None)
+        assert reads == files * 2
+        assert not statements
     reference_id = reference.connection.execute("SELECT id FROM opening_datasets").fetchone()[0]
     assert digest(canonical(opening_graph(reference, reference_id))) == GRAPH_SHA256
     reference.close()

@@ -11,6 +11,7 @@ from chess_coach import ops_worker, practice_boundary, practice_server, practice
 from chess_coach.db import Database
 from tests.capture_certificate_fixture import project
 from tests.fork_defense_schedule import BASE, HEADERS, START, Clock, browser, count, get, play, post
+from tests.fork_execution_return import check_evidence
 from tests.fork_execution_support import (
     LIBRARY,
     T,
@@ -129,7 +130,8 @@ def _pending(db, client, patch, second):
         assert count(db, "unified_sessions") == count(db, "training_items") == 1
         if action == "wait":
             _interrupt(db, patch, "correct")
-    review(db, client, attempt, 2)
+    scheduled = review(db, client, attempt, 2)
+    check_evidence(db, client, url, f"/unified/{scheduled}", offer["key"])
 
 
 @contextmanager

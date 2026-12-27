@@ -13,7 +13,17 @@ def position_key(board: chess.Board) -> str:
     return " ".join(board.fen().split()[:4])
 
 
-def _import_row(db: Database, dataset_id: int, row: dict[str, str], row_number: int) -> None:
+def _position_keys(moves):
+    board = chess.Board()
+    yield position_key(board)
+    for move in moves:
+        board.push(move)
+        yield position_key(board)
+
+
+def _import_row(
+    db: Database, dataset_id: int, row: dict[str, str], row_number: int, position_keys
+) -> None:
     name = row.get("name") or row.get("Name")
     if not name:
         raise ValueError(f"opening row {row_number} requires a name field")
@@ -23,11 +33,9 @@ def _import_row(db: Database, dataset_id: int, row: dict[str, str], row_number: 
         raise ValueError(f"opening row {row_number}: {exc}") from exc
     if not moves:
         raise ValueError(f"opening row {row_number} requires at least one move")
-    board = chess.Board()
-    parent = position_key(board)
-    for move in moves:
-        board.push(move)
-        child = position_key(board)
+    keys = position_keys(moves)
+    parent = next(keys)
+    for move, child in zip(moves, keys, strict=True):
         db.connection.execute(
             """INSERT OR IGNORE INTO opening_edges
             (dataset_id, parent_key, child_key, uci) VALUES (?, ?, ?, ?)""",
