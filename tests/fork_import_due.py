@@ -177,7 +177,9 @@ def _action(method, action, pairs):
         return
     assert action in {MOVE, "/unified/hint", "/unified/reveal", FINISH}
     assert fields["attempt"]
-    if action == FINISH:
+    if action == FINISH and "check_queue" in fields:
+        assert fields.keys() == {"attempt", "csrf", "check_queue"} and fields["check_queue"] == "1"
+    elif action == FINISH:
         assert fields.keys() == {"attempt", "csrf"}
     else:
         names = {"attempt", "csrf", "event"}
@@ -264,6 +266,7 @@ def _retry(client, db, url, attempt):
     page = _page(client, url)
     assert QUEUED not in page and "Verified incorrect" in page
     (retry,) = forms(page, FINISH)
+    assert "check_queue" not in retry
     assert _send(client, FINISH, retry) == _send(client, FINISH, retry) == url
     assert [len(rows) for rows in _state(db)] == [1, 1, 1, 1, 3, 1, 1]
     receipt = _stored(db, attempt)
@@ -300,18 +303,66 @@ def _answer_due(client, db, url, key, patch):
         checked.append((owner, attempt, event))
         return lookup(store, owner, attempt, event)
 
+    turns = []
+
+    def defer(store, owner, *, limit):
+        turns.append((owner, limit))
+
     with patch.context() as delay:
-        delay.setattr(practice_server, "process", lambda *a, **kw: None)
+        delay.setattr(practice_server, "process", defer)
         delay.setattr(practice_server, "verification_status", observe)
         assert _send(client, MOVE, submitted) == url
-    assert checked == [(SUBJECT, fields["attempt"], fields["event"])]
-    assert count(db, "objective_requests") == 2 and count(db, "objective_results") == 1
-    assert QUEUED in _page(client, url)
-    assert _send(client, MOVE, submitted) == url
+        assert checked == [(SUBJECT, fields["attempt"], fields["event"])]
+        assert count(db, "objective_requests") == 2 and count(db, "objective_results") == 1
+        version = _version(db)
+        events = _events(db)
+        _check_delay(client, db, url, version, turns, move)
+    # A turn that left this request queued must leave a usable control.
+    check = _queued_form(client, url)
+    assert _version(db) == version
+    assert _send(client, FINISH, check) == url
     page = _page(client, url)
     assert QUEUED not in page and "Verified correct" in page
+    assert not forms(page, FINISH)
     assert count(db, "training_attempts") == 2
+    version = _version(db)
+    _send(client, FINISH, check, 409)
+    assert _version(db) == version
+    assert _events(db) == events
     return url
+
+
+def _check_delay(client, db, url, version, turns, move):
+    assert QUEUED in _page(client, url)
+    assert f'href="{url}">Check queued verification</a>' in _page(client, LIBRARY)
+    check = _queued_form(client, url)
+    assert _version(db) == version
+    _send(client, FINISH, check | {"csrf": "wrong"}, 403)
+    _send(client, FINISH, check | {"attempt": "other"}, 409)
+    _send(client, FINISH, {k: v for k, v in check.items() if k != "attempt"}, 409)
+    _send(client, FINISH, check | {"move": move}, 400)
+    assert turns == [(SUBJECT, 1)]
+    assert _send(client, FINISH, check) == url
+    assert turns == [(SUBJECT, 1)] * 2
+
+
+def _events(db):
+    return db.connection.execute("SELECT * FROM unified_session_events ORDER BY rowid").fetchall()
+
+
+def _version(db):
+    # A commit on any request connection changes the observer's data version.
+    return db.connection.execute("PRAGMA data_version").fetchone()[0]
+
+
+def _queued_form(client, url):
+    page = _page(client, url)
+    assert "Refresh this page" not in page and "refresh this attempt" not in page
+    assert not forms(page, MOVE)
+    assert '<button type="submit">Check queued verification</button>' in page
+    (check,) = forms(page, FINISH)
+    assert check["check_queue"] == "1" and check["attempt"] == url.split("/")[-1]
+    return check
 
 
 def _stored(db, attempt):
