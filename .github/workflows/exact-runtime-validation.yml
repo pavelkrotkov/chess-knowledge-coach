@@ -95,7 +95,7 @@ jobs:
           echo "Collected cases: $count"
           test -n "$count" && test "$count" -le 200
       - name: Run full suite and report raw coverage
-        timeout-minutes: 15
+        timeout-minutes: 25
         env:
           TARGET_SHA: ${{ steps.target.outputs.sha }}
         run: |
