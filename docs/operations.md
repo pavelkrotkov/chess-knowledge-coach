@@ -176,6 +176,46 @@ mismatch. Do not print, copy, or share identity headers, credentials, or private
 configuration while troubleshooting. Never use a forwarded Host header to
 bypass these checks.
 
+## Isolated synthetic fork practice
+
+This separate invocation requires independent release and operator qualification.
+It grants no route, installation or operating permission. Leave the ordinary
+service running. Use a clean environment without its configuration, credentials,
+`CHESS_*` or `LICHESS_*`. Keep all real values, seals and records private.
+
+The operator supplies `chess_coach.practice_server` one positional JSON array
+on private standard input. The six strings in order are the canonical absolute
+project, installed commit, allowed proxy login, single exact private HTTPS origin,
+phase and independent cold seal. The only phases are `verification` and
+`exercise`. Use the same approved private proxy origin for both. The normal
+port is forbidden. Only the operator may establish the actual host, port and
+private-only reachability. The server has no TCP listener or browser selector.
+An invented example origin for tests is `https://coach.invalid:9443`.
+
+Pre-provision a private, single-link mode 0600 `.runtime/practice.sock.lock`.
+Leave `.runtime/practice.sock` absent. Contention, drift or any leftover
+endpoint stops admission. Keep the private runtime and its contents under
+exclusive operator control. Only the socket bound by this invocation can be
+removed on orderly shutdown. Stop for separate inspection after an interruption.
+
+Qualify two independent clean native schema 42 rollback stores under
+`.runtime/synthetic-verification` and `.runtime/synthetic-exercise`. Each
+root contains only `.runtime` with empty `planning` and `data/fork.sqlite`
+(mode 0600, no companions). Use owned private directories and the qualified
+invented learner, corpus and fork evidence. Preserve the sealed release.
+There is no migration, creation of missing inputs or copying of review history.
+Qualify each file's full bytes and path identities before either phase starts.
+
+Use a fresh browser profile with no cookies for each phase. Cookies can travel
+between ports. Discard the context after use. A missing or wrong proxy identity
+still fails on a clean visit. Keep the literal backend Host, exact POST Origin
+and CSRF checks. Reject mixed, stale or invalid sessions. In **Synthetic practice**,
+check the same scheduled fork through Daily and Library, finish any queued
+verification and inspect both receipts and their source evidence. Stop and
+drain verification before the separate cold exercise invocation. Confirm the
+untouched exercise seal, a fresh first offer and preserved reviewer receipts.
+Routing, expiry and cleanup authorization remain separate.
+
 ## Health, backup, upgrade, and rollback
 
 Use `systemctl --user status chess-coach-web.service

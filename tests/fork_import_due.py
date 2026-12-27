@@ -127,7 +127,7 @@ def _rehearse(db, client, key):
 
 # Use the same proxy contract as the deployed app, including its backend Host.
 BACKEND = "https://localhost"
-ORIGIN = BASE + ":8448"
+ORIGIN = BASE + ":9443"
 PROXY = {**HEADERS, "Origin": ORIGIN}
 QUEUED = "This legal move needs verification."
 
@@ -219,8 +219,7 @@ def _send(client, path, fields, status=303):
     return response.location
 
 
-def isolated_due(app, path, patch):
-    client = app.test_client()
+def _first_start(client):
     _page(client, "/plan")
     _page(client, "/library")
     (daily,) = _scheduled(_page(client, "/plan?minutes=10&goal=fork"))
@@ -232,12 +231,33 @@ def isolated_due(app, path, patch):
     one = _send(client, START, daily)
     assert _send(client, START, offer) == one
     assert one in _page(client, LIBRARY)
+    return one, key
+
+
+def isolated_due(app, path, patch):
+    client = app.test_client()
+    one, key = _first_start(client)
     with closing(Database(path, read_only=True)) as db:
         assert count(db, "unified_sessions") == count(db, "unified_training_enrollments") == 1
         first = _miss(client, db, one, key, patch)
         two = _return(client, db, first, key, patch)
         assert two != one
         _receipts(client, db, one, two, first, key)
+    name = app.config["SESSION_COOKIE_NAME"]
+    return one, two, name, client.get_cookie(name).value
+
+
+def fresh_exercise(app, path, prior):
+    client = app.test_client()
+    overview = _page(client, "/library")
+    assert all(url not in overview for url in prior)
+    with closing(Database(path, read_only=True)) as db:
+        assert [len(rows) for rows in _state(db)] == [0, 0, 0, 0, 2, 0, 0]
+        assert count(db, "unified_sessions") == 0
+        one, _ = _first_start(client)
+        assert one not in prior and forms(_page(client, one), MOVE)
+        assert count(db, "unified_sessions") == 1
+        assert [len(rows) for rows in _state(db)] == [1, 0, 1, 0, 2, 0, 0]
 
 
 def _miss(client, db, url, key, patch):
