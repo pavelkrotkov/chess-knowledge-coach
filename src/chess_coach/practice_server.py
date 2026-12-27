@@ -7,57 +7,19 @@ from contextlib import contextmanager
 from flask import abort, g, redirect, request, session, url_for
 from waitress import serve
 
-from .objective_fork_contract import MISS_VERSION
 from .objective_status import inspect as verification_status
 from .objective_worker import process
-from .practice_boundary import ACTOR, CORPUS, OWNER, Selection, require, transport
+from .practice_access import allow
+from .practice_boundary import ACTOR, CORPUS, OWNER, Selection, require
 from .practice_store import Store
+from .practice_transport import endpoint, exclusive
 from .recurrence_snapshot import read_snapshot
 from .unified_fork_schedule import authorize
 from .unified_session_state import session_row
 from .web import create_app
 from .web_practice_messages import move_notice
-from .web_socket import browser_socket
 from .web_unified_actions import _current
 from .web_unified_identity import check_form
-
-# Keep the factory and its endpoint names intact for template URL generation.
-# No publication, repertoire, capture timing or general review endpoint may
-# run here, including readers that have their own connection factories.
-READ = {
-    "views.plan",
-    "views.library",
-    "views.evidence_detail",
-    "unified_practice.show_page",
-    "static",
-}
-WRITE = {
-    "unified_practice.begin",
-    "unified_practice.move",
-    "unified_practice.complete_learning",
-    "unified_practice.request_hint",
-    "unified_practice.reveal",
-}
-
-
-def _fork_only():
-    require_source = request.form.getlist("source_type") == ["own-game"]
-    scheduled = request.form.getlist("training") == ["1"]
-    if not scheduled or not require_source or request.form.getlist("version") != [MISS_VERSION]:
-        abort(403)
-
-
-def _allow():
-    if request.method == "POST":
-        if request.endpoint not in WRITE:
-            abort(403)
-        if request.endpoint == "unified_practice.begin":
-            _fork_only()
-    elif request.method not in {"GET", "HEAD"} or request.endpoint not in READ:
-        abort(403)
-    # A standalone pawn_before also selects a family in render_library.
-    if "pawn_before" in request.args or request.args.getlist("family") not in ([], ["fork"]):
-        abort(403)
 
 
 def _verified_move(db):
@@ -74,7 +36,7 @@ def _install(app, store):
     @app.before_request
     def select():
         # The real factory has already authenticated identity, Host, Origin and CSRF.
-        _allow()
+        allow(store.choice.origin)
         if request.endpoint == "static":
             return
         # A single owner spans view dispatch, verification and DB close.
@@ -168,11 +130,9 @@ def _install(app, store):
 def application(choice, expected):
     # Only the fixed socket belongs to the worker release project.
     # All app and evidence paths are below the separate fixture root.
-    before = transport(choice)
-    with browser_socket(choice.socket) as descriptor:
-        require(transport(choice) == before)
+    with exclusive(choice) as descriptor:
         store = Store(choice, descriptor, expected)
-        try:
+        with endpoint(choice.socket) as (listener, store.bound):
             app = create_app(
                 db_path=choice.database,
                 project_root=choice.root,
@@ -185,30 +145,26 @@ def application(choice, expected):
             )
             app.config.update(
                 SYNTHETIC_PRACTICE=True,
-                SESSION_COOKIE_NAME="__Host-chess_coach_synthetic",
+                SESSION_COOKIE_NAME=f"__Host-chess_coach_synthetic_{choice.phase}",
             )
             _install(app, store)
-            yield app
-        finally:
-            store.stop()
+            try:
+                store.check()
+                yield app, listener
+            finally:
+                store.stop()
 
 
 def main():
     # A positional private record cannot hide duplicate JSON object keys.
     # No option, service environment variable or HTTP field selects this mode.
     fields = json.load(sys.stdin)
-    require(type(fields) is list and len(fields) == 5)
+    require(type(fields) is list and len(fields) == 6)
     require(all(type(value) is str and value.strip() == value and value for value in fields))
-    project, commit, login, origin, expected = fields
-    choice = Selection(project, commit, login, origin)
-    with application(choice, expected) as app:
-        serve(
-            app,
-            unix_socket=str(choice.socket),
-            unix_socket_perms="600",
-            max_request_body_size=16384,
-            threads=1,
-        )
+    project, commit, login, origin, phase, expected = fields
+    choice = Selection(project, commit, login, origin, phase)
+    with application(choice, expected) as (app, listener):
+        serve(app, sockets=[listener], max_request_body_size=16384, threads=1)
 
 
 if __name__ == "__main__":

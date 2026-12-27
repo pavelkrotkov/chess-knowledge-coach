@@ -10,7 +10,6 @@ from pathlib import Path
 
 from .ops_paths import private_directory
 from .ops_worker import _release_root
-from .web_paths import socket_directory, socket_location
 from .web_release import release_info
 
 # Reserved by the qualified fixture. The proxy identity is independently
@@ -64,6 +63,7 @@ class Selection:
     commit: str
     login: str
     origin: str
+    phase: str
 
     # Derive every path. Supplying only one project prevents an alternate
     # database or a caller-selected transport from entering the app config.
@@ -73,7 +73,8 @@ class Selection:
 
     @property
     def root(self):
-        return self.runtime / "synthetic"
+        require(self.phase in {"verification", "exercise"})
+        return self.runtime / f"synthetic-{self.phase}"
 
     @property
     def database(self):
@@ -81,19 +82,32 @@ class Selection:
 
     @property
     def socket(self):
-        return self.runtime / "web.sock"
+        return self.runtime / "practice.sock"
 
     @property
     def lock(self):
-        return self.runtime / "web.sock.lock"
+        return self.runtime / "practice.sock.lock"
+
+
+def _origin(value):
+    # The independently sealed operator record pins the exact private name
+    # and port. Only the private proxy namespace and reserved examples fit.
+    label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+    host = rf"{label}\.(?:{label}\.ts\.net|invalid)"
+    match = re.fullmatch(rf"https://{host}:([1-9][0-9]{{3,4}})", value)
+    if match is None:
+        raise ValueError("invalid practice origin")
+    port = int(match[1])
+    require(1024 <= port <= 65535 and port != 8448)
 
 
 def transport(choice):
+    require(choice.phase in {"verification", "exercise"})
     require(re.fullmatch(r"[a-zA-Z0-9_.+@-]+", choice.login))
-    require(re.fullmatch(r"https://[a-z0-9.-]+:8448", choice.origin))
+    _origin(choice.origin)
     root = Path(choice.project)
     require(str(root.resolve(strict=True)) == choice.project and root == _release_root())
-    require(not any(key.startswith("CHESS_") for key in os.environ))
+    require(not any(key.startswith(("CHESS_", "LICHESS_")) for key in os.environ))
     # Check both the worker venv marker and the actual loaded web module,
     # including the existing compact dependency validation when applicable.
     release = release_info()
@@ -103,25 +117,24 @@ def transport(choice):
     require(Path(release["module_path"]).is_relative_to(directory))
     require(not directory.lstat().st_mode & 0o222)
     require(not regular(directory / "COMMIT").st_mode & 0o222)
-    socket_directory(socket_location(root, str(choice.socket)))
     return _transport_ids(choice, directory)
 
 
 def _transport_ids(choice, directory):
     runtime = choice.runtime
-    paths = (runtime, runtime / "releases", directory, runtime / "data", runtime / "planning")
+    # No lookup under ordinary data, planning or transport paths.
+    paths = (runtime, runtime / "releases", directory)
     ids = _directories(Path(choice.project), paths)
     # Unlike ordinary first startup this path needs the established lock.
     # The held descriptor is compared with this inode again inside layout().
     lock = regular(choice.lock)
-    require(not lock.st_mode & 0o077 and _mount(choice.lock) == _mount(runtime))
+    require(stat.S_IMODE(lock.st_mode) == 0o600 and _mount(choice.lock) == _mount(runtime))
     return [*ids, identity(regular(directory / "COMMIT")), identity(lock)]
 
 
 def layout(choice, descriptor):
-    # Both live directories must be real and distinct. Never enumerate their
-    # contents. Even an otherwise valid compatibility or journal file in the
-    # synthetic tree makes cold admission ambiguous.
+    # Inspect only the selected fixture. Reject journals and compatibility
+    # files even if they would otherwise be valid in an ordinary project.
     ids = transport(choice)
     require(ids[-1] == identity(os.fstat(descriptor)))
     runtime = choice.root / ".runtime"
@@ -131,7 +144,7 @@ def layout(choice, descriptor):
     require(list(data.iterdir()) == [choice.database] and not any(planning.iterdir()))
     require(list(choice.root.iterdir()) == [runtime] and set(runtime.iterdir()) == {data, planning})
     info = regular(choice.database)
-    require(not info.st_mode & 0o077 and _mount(choice.database) == _mount(data))
+    require(stat.S_IMODE(info.st_mode) == 0o600 and _mount(choice.database) == _mount(data))
     require(0 < info.st_size <= 32 * 1024 * 1024)
     # Keep the order stable in the external seal. The lock descriptor
     # precedes the four fixture directories and the database is last.
@@ -151,6 +164,7 @@ def seal(choice, ids):
         choice.commit,
         choice.login,
         choice.origin,
+        choice.phase,
         OWNER,
         ACTOR,
         CORPUS,

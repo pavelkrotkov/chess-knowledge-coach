@@ -324,7 +324,7 @@ def _rejected_practice(tmp_path, source, patch):
     from dataclasses import replace
 
     from chess_coach.practice_boundary import transport
-    from chess_coach.web_socket import browser_socket
+    from chess_coach.practice_transport import exclusive
     from tests.fork_execution_imports import private_project, qualification
 
     with private_project(tmp_path, patch) as (choice, control):
@@ -333,18 +333,32 @@ def _rejected_practice(tmp_path, source, patch):
         choice.database.write_bytes(raw)
         choice.database.chmod(0o600)
         expected = qualification(choice)
-        assert choice.origin == ORIGIN + ":8448"
+        assert choice.origin == ORIGIN + ":9443"
         transport(choice)
-        for origin in (ORIGIN, ORIGIN + ":443", ORIGIN + ":8449", choice.origin + "/"):
+        for origin in (
+            ORIGIN,
+            ORIGIN + ":443",
+            ORIGIN + ":8448",
+            ORIGIN + ":09443",
+            ORIGIN + ":65536",
+            "https://user@coach.invalid:9443",
+            choice.origin + "/",
+        ):
             with pytest.raises(ValueError):
                 transport(replace(choice, origin=origin))
+        with pytest.raises(ValueError):
+            transport(replace(choice, phase="../data"))
         # A genuine native DB with a different corpus and learner is ineligible.
         _refuse(choice, expected)
         _refuse(replace(choice, commit="b" * 40), expected)
         with patch.context() as legacy:
             legacy.setenv("CHESS_SCHEMA_COMPAT", "32")
             _refuse(choice, expected)
-        with browser_socket(choice.socket), patch.context() as held:
+        with patch.context() as live:
+            live.setenv("LICHESS_USERNAME", "example")
+            with pytest.raises(ValueError):
+                transport(choice)
+        with exclusive(choice), patch.context() as held:
             held.setattr("sqlite3.connect", lambda *a, **kw: pytest.fail("opened before lock"))
             _refuse(choice, expected)
         absent = choice.runtime / "missing.sqlite"
@@ -353,9 +367,40 @@ def _rejected_practice(tmp_path, source, patch):
         assert not absent.exists()
         with patch.context() as guard:
             guard.setattr("sqlite3.connect", lambda *a, **kw: pytest.fail("opened an alias"))
+            _transport_denials(choice, expected)
             _aliases(choice, expected, control)
         assert control.read_bytes() == choice.database.read_bytes() == raw
         assert not any((choice.runtime / "planning").iterdir())
+
+
+def _transport_denials(choice, expected):
+    import socket
+    from contextlib import chdir
+
+    lock = choice.lock
+    saved = lock.rename(lock.with_suffix(".saved"))
+    _refuse(choice, expected)
+    assert not lock.exists()
+    lock.symlink_to(saved)
+    _refuse(choice, expected)
+    lock.unlink()
+    lock.hardlink_to(saved)
+    _refuse(choice, expected)
+    lock.unlink()
+    lock.touch(mode=0o600)
+    _refuse(choice, expected)
+    lock.unlink()
+    saved.rename(lock)
+    lock.chmod(0o644)
+    _refuse(choice, expected)
+    lock.chmod(0o600)
+    # Even an owned, unbound leftover must survive cold rejection.
+    with chdir(choice.runtime), socket.socket(socket.AF_UNIX) as leftover:
+        leftover.bind(choice.socket.name)
+    pin = choice.socket.lstat()
+    _refuse(choice, expected)
+    assert choice.socket.is_socket() and choice.socket.lstat().st_ino == pin.st_ino
+    choice.socket.unlink()
 
 
 def _aliases(choice, expected, control):
