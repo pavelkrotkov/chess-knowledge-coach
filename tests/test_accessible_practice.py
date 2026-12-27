@@ -54,6 +54,12 @@ def test_san_retry_and_read_only_navigation_show_only_played_line(tmp_path):
     )
     assert b"g1f3" not in page.data and b"Nf3" not in page.data
     assert b'name="move"' in page.data and b'name="promotion"' in page.data
+    assert page.data.count(b'aria-pressed="false"') == 64
+    assert page.data.count(b'tabindex="-1" hidden') == 64
+    assert page.data.count(b"data-square-static") == 64
+    assert b'id="move" name="move" required' in page.data
+    assert b'id="promotion" name="promotion"' in page.data
+    assert b'id="board-announcement" role="status" aria-live="polite"' in page.data
     event = fields(page)
     assert post(client, "/unified/move", csrf, **event, move="e4", promotion="").status_code == 303
     assert post(client, "/unified/move", csrf, **event, move="e4", promotion="").status_code == 303
@@ -65,6 +71,21 @@ def test_san_retry_and_read_only_navigation_show_only_played_line(tmp_path):
     assert b"g1f3" not in earlier.data and b"Nf3" not in earlier.data
     db = Database(path)
     assert db.connection.execute("SELECT COUNT(*) FROM unified_session_events").fetchone()[0] == 1
+    saved = db.connection.execute("SELECT submitted_move FROM unified_session_events")
+    assert saved.fetchone()[0] == "e2e4"
+    db.close()
+
+    csrf, _, page = begin(client, "promotion")
+    assert b'<option value="n">Knight</option>' in page.data
+    event = fields(page)
+    for _ in range(2):
+        played = post(client, "/unified/move", csrf, **event, move="a7a8", promotion="n")
+        assert played.status_code == 303
+    db = Database(path)
+    rows = db.connection.execute(
+        "SELECT submitted_move FROM unified_session_events WHERE attempt_id=?", (event["attempt"],)
+    )
+    assert [row[0] for row in rows] == ["a7a8n"]
     db.close()
 
 
