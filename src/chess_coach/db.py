@@ -247,15 +247,19 @@ class Database:
         path: str | Path,
         *,
         read_only: bool = False,
+        existing_only: bool = False,
         compatibility: bool = False,
         capture_root: str | Path | None = None,
     ):
         self.path = Path(path)
-        self.connection = (
-            sqlite3.connect(self.path.absolute().as_uri() + "?mode=ro", uri=True)
-            if read_only
-            else sqlite3.connect(self.path)
-        )
+        if read_only or existing_only:
+            mode = "ro" if read_only else "rw"
+            # Percent-encode the file path before adding the SQLite URI option.
+            # A vanished practice fixture must never become a fresh empty file.
+            uri = self.path.absolute().as_uri() + "?mode=" + mode
+            self.connection = sqlite3.connect(uri, uri=True)
+        else:
+            self.connection = sqlite3.connect(self.path)
         self.capture_root = None
         self.compat32 = False
         try:

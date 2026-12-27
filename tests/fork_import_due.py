@@ -1,14 +1,31 @@
 """Verify the first receipt and the exact due boundary under a different goal."""
 
+import json
 import re
+from contextlib import closing
 from datetime import datetime, timedelta
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
 
+from chess_coach import practice_server, unified_capture_completion
+from chess_coach.db import Database
+from chess_coach.objective_fork_contract import MISS_VERSION
 from chess_coach.objective_worker import process
 from chess_coach.unified_training_complete import complete
-from tests.fork_defense_schedule import START, Clock, count, forms, get, play, post
-from tests.fork_execution_support import LIBRARY, T, _forms, _launch, _scheduled, _state
+from tests.fork_defense_schedule import (
+    BASE,
+    HEADERS,
+    MOVE,
+    START,
+    Clock,
+    count,
+    forms,
+    get,
+    play,
+    post,
+)
+from tests.fork_execution_support import FINISH, LIBRARY, T, _forms, _launch, _scheduled, _state
 from tests.fork_import_games import SUBJECT
 
 MATE = "/plan?minutes=10&goal=mate"
@@ -27,6 +44,8 @@ def choice(page, label, *, first=False):
 
 def answer(db, client, url):
     Clock.at += timedelta(seconds=1)
+    ordinary = get(client, url)
+    assert 'href="/coaching">Back to coaching' in ordinary and "Synthetic practice" not in ordinary
     attempt = play(client, url, "b5c7")["attempt"]
     assert process(db, SUBJECT)["outcomes"] == {"correct": 1}
     return attempt
@@ -64,6 +83,12 @@ def _due(db, client, due, receipt, before):
     # Both views must follow the original card, right down to the
     # microsecond. Submit both forms to check the shared review attempt.
     Clock.at = due - timedelta(microseconds=1)
+    response = client.get("/library", base_url=BASE, headers=HEADERS)
+    assert response.status_code == 200 and "X-Chess-Release" not in response.headers
+    overview = response.text
+    assert 'href="/recognition"' in overview and 'href="/library?family=capture"' in overview
+    assert 'href="/unified/defenses/resume"' in overview
+    assert 'href="/coaching">Practice your recurring patterns' in get(client, MATE)
     early = get(client, LIBRARY)
     assert not _forms(client, MATE) and not _scheduled(early)
     assert REVIEW not in early
@@ -97,3 +122,276 @@ def _rehearse(db, client, key):
     assert _state(db)[:4] == before
     assert [len(rows) for rows in _state(db)] == [1, 2, 2, 2, 4, 3, 3]
     return attempt
+
+
+# Use the same proxy contract as the deployed app, including its backend Host.
+BACKEND = "https://localhost"
+ORIGIN = BASE + ":8448"
+PROXY = {**HEADERS, "Origin": ORIGIN}
+QUEUED = "This legal move needs verification."
+
+
+def _destination(link):
+    target = urlsplit(link)
+    assert link.startswith("/") and not (target.scheme or target.netloc or target.fragment)
+    if target.path == "/library":
+        assert link in {"/library", LIBRARY}
+    elif target.path == "/plan":
+        query = parse_qs(target.query, keep_blank_values=True)
+        assert query.keys() <= {"goal", "cursor", "renew", "limit", "opening_token"}
+        assert query.get("goal", ["fork"]) == ["fork"]
+    elif target.path.startswith("/unified/"):
+        assert re.fullmatch(r"/unified/[\w-]{32}", target.path)
+        assert not target.query or re.fullmatch(r"step=\d+", target.query)
+    else:
+        assert re.fullmatch(r"/evidence/\d+", link)
+
+
+def _action(method, action, pairs):
+    fields = dict(pairs)
+    assert len(fields) == len(pairs)
+    if method == "get":
+        assert action == "/plan"
+        assert {"goal", "minutes"} <= fields.keys() <= {"goal", "minutes", "limit", "opening_token"}
+        return
+    assert method == "post" and fields["csrf"]
+    if action == START:
+        assert fields["source_type"] == "own-game" and fields["version"] == MISS_VERSION
+        assert fields["training"] == "1" and fields["key"].isdigit()
+        assert re.fullmatch(r"[0-9a-f]{64}\.[0-9a-f]{64}", fields["snapshot"])
+        assert fields.keys() <= {
+            "csrf",
+            "source_type",
+            "version",
+            "key",
+            "snapshot",
+            "training",
+            "cursor",
+            "puzzle_id",
+            "window_offer",
+            "item_id",
+            "opening_token",
+            "opening_window_cursor",
+            "prerequisite_token",
+        }
+        return
+    assert action in {MOVE, "/unified/hint", "/unified/reveal", FINISH}
+    assert fields["attempt"]
+    if action == FINISH and "check_queue" in fields:
+        assert fields.keys() == {"attempt", "csrf", "check_queue"} and fields["check_queue"] == "1"
+    elif action == FINISH:
+        assert fields.keys() == {"attempt", "csrf"}
+    else:
+        names = {"attempt", "csrf", "event"}
+        assert fields["event"]
+        assert fields.keys() == (names | {"move", "promotion"} if action == MOVE else names)
+
+
+def _page(client, path):
+    from tests.test_web import _PlanForms
+
+    response = client.get(path, base_url=BACKEND, headers=HEADERS)
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    expected = ["a" * 40] if path == "/library" else []
+    assert response.headers.getlist("X-Chess-Release") == expected
+    assert "Synthetic practice" in response.text
+    assert f'href="{LIBRARY}">Scheduled forks</a>' in response.text
+    assert "Back to coaching" not in response.text
+    parsed = _PlanForms(response.text)
+    assert not parsed.overrides
+    assert {"/plan", "/library", LIBRARY} <= set(parsed.links)
+    for link in parsed.links:
+        _destination(link)
+    for method, action, pairs in parsed.controls:
+        _action(method, action, pairs)
+    if path.startswith("/evidence/"):
+        assert not parsed.controls and 'name="decision"' not in response.text
+        for label in ("Accept", "Reject", "Revoke"):
+            assert f">{label}</button>" not in response.text
+    return response.text
+
+
+def _send(client, path, fields, status=303):
+    response = client.post(path, data=fields, base_url=BACKEND, headers=PROXY)
+    assert response.status_code == status and response.headers["Cache-Control"] == "no-store"
+    assert "X-Chess-Release" not in response.headers
+    return response.location
+
+
+def isolated_due(app, path, patch):
+    client = app.test_client()
+    _page(client, "/plan")
+    _page(client, "/library")
+    (daily,) = _scheduled(_page(client, "/plan?minutes=10&goal=fork"))
+    assert daily["cursor"] and daily["window_offer"]
+    key = daily["key"]
+    library = _scheduled(_page(client, LIBRARY))
+    (offer,) = [form for form in library if form["key"] == key]
+    assert daily["snapshot"] == offer["snapshot"]
+    one = _send(client, START, daily)
+    assert _send(client, START, offer) == one
+    assert one in _page(client, LIBRARY)
+    with closing(Database(path, read_only=True)) as db:
+        assert count(db, "unified_sessions") == count(db, "unified_training_enrollments") == 1
+        first = _miss(client, db, one, key, patch)
+        two = _return(client, db, first, key, patch)
+        assert two != one
+        _receipts(client, db, one, two, first)
+
+
+def _miss(client, db, url, key, patch):
+    def interrupt(*args, **kwargs):
+        raise RuntimeError("interrupt after verification")
+
+    (illegal,) = forms(_page(client, url), MOVE)
+    assert _send(client, MOVE, illegal | {"move": "a1a8"}) == url
+    page = _page(client, url)
+    assert "That move is not legal. Try again." in page and QUEUED not in page
+    assert count(db, "objective_requests") == count(db, "training_attempts") == 0
+    (fields,) = forms(page, MOVE)
+    assert fields["attempt"] == illegal["attempt"] and fields["event"] != illegal["event"]
+    assert forms(page, "/unified/hint") and forms(page, "/unified/reveal")
+    Clock.at += timedelta(seconds=1)
+    with patch.context() as fault:
+        fault.setattr(unified_capture_completion, "review_item_in_transaction", interrupt)
+        move = "e2d3" if key == "2" else "e7d6"
+        assert _send(client, MOVE, fields | {"move": move}) == url
+    return _retry(client, db, url, fields["attempt"])
+
+
+def _retry(client, db, url, attempt):
+    assert count(db, "objective_requests") == count(db, "objective_results") == 1
+    assert count(db, "training_attempts") == count(db, "unified_training_completions") == 0
+    assert "Finish learning" in _page(client, LIBRARY)
+    page = _page(client, url)
+    assert QUEUED not in page and "Verified incorrect" in page
+    (retry,) = forms(page, FINISH)
+    assert "check_queue" not in retry
+    assert _send(client, FINISH, retry) == _send(client, FINISH, retry) == url
+    assert [len(rows) for rows in _state(db)] == [1, 1, 1, 1, 3, 1, 1]
+    receipt = _stored(db, attempt)
+    assert receipt["rating"] == "again"
+    return receipt
+
+
+def _return(client, db, first, key, patch):
+    due = datetime.fromisoformat(first["due"])
+    Clock.at = due - timedelta(microseconds=1)
+    assert not any(f["key"] == key for f in _scheduled(_page(client, MATE)))
+    assert REVIEW not in _page(client, LIBRARY)
+    Clock.at = due
+    (daily,) = [f for f in _scheduled(_page(client, MATE)) if f["key"] == key]
+    library = choice(_page(client, LIBRARY), REVIEW, first=True)
+    assert daily["item_id"] == str(first["item_id"])
+    assert daily["key"] == library["key"] == key
+    assert daily["snapshot"] == library["snapshot"]
+    url = _send(client, START, daily)
+    assert _send(client, START, library) == url
+    return _answer_due(client, db, url, key, patch)
+
+
+def _answer_due(client, db, url, key, patch):
+    (fields,) = forms(_page(client, url), MOVE)
+    Clock.at += timedelta(seconds=1)
+    move = "b4c2" if key == "2" else "b5c7"
+    # The first attempt has a verified result. It cannot clear this event's notice.
+    submitted = fields | {"move": move}
+    lookup = practice_server.verification_status
+    checked = []
+
+    def observe(store, owner, attempt, event):
+        checked.append((owner, attempt, event))
+        return lookup(store, owner, attempt, event)
+
+    turns = []
+
+    def defer(store, owner, *, limit):
+        turns.append((owner, limit))
+
+    with patch.context() as delay:
+        delay.setattr(practice_server, "process", defer)
+        delay.setattr(practice_server, "verification_status", observe)
+        assert _send(client, MOVE, submitted) == url
+        assert checked == [(SUBJECT, fields["attempt"], fields["event"])]
+        assert count(db, "objective_requests") == 2 and count(db, "objective_results") == 1
+        version = _version(db)
+        events = _events(db)
+        _check_delay(client, db, url, version, turns, move)
+    # A turn that left this request queued must leave a usable control.
+    check = _queued_form(client, url)
+    assert _version(db) == version
+    assert _send(client, FINISH, check) == url
+    page = _page(client, url)
+    assert QUEUED not in page and "Verified correct" in page
+    assert not forms(page, FINISH)
+    assert count(db, "training_attempts") == 2
+    version = _version(db)
+    _send(client, FINISH, check, 409)
+    assert _version(db) == version
+    assert _events(db) == events
+    return url
+
+
+def _check_delay(client, db, url, version, turns, move):
+    assert QUEUED in _page(client, url)
+    assert f'href="{url}">Check queued verification</a>' in _page(client, LIBRARY)
+    check = _queued_form(client, url)
+    assert _version(db) == version
+    _send(client, FINISH, check | {"csrf": "wrong"}, 403)
+    _send(client, FINISH, check | {"attempt": "other"}, 409)
+    _send(client, FINISH, {k: v for k, v in check.items() if k != "attempt"}, 409)
+    _send(client, FINISH, check | {"move": move}, 400)
+    assert turns == [(SUBJECT, 1)]
+    assert _send(client, FINISH, check) == url
+    assert turns == [(SUBJECT, 1)] * 2
+
+
+def _events(db):
+    return db.connection.execute("SELECT * FROM unified_session_events ORDER BY rowid").fetchall()
+
+
+def _version(db):
+    # A commit on any request connection changes the observer's data version.
+    return db.connection.execute("PRAGMA data_version").fetchone()[0]
+
+
+def _queued_form(client, url):
+    page = _page(client, url)
+    assert "Refresh this page" not in page and "refresh this attempt" not in page
+    assert not forms(page, MOVE)
+    assert '<button type="submit">Check queued verification</button>' in page
+    (check,) = forms(page, FINISH)
+    assert check["check_queue"] == "1" and check["attempt"] == url.split("/")[-1]
+    return check
+
+
+def _stored(db, attempt):
+    row = db.connection.execute(
+        "SELECT response_json FROM unified_training_completions WHERE attempt_id=?", (attempt,)
+    ).fetchone()
+    return json.loads(row[0])
+
+
+def _receipts(client, db, one, two, first):
+    before = _state(db)
+    assert [len(rows) for rows in before] == [1, 2, 2, 2, 4, 2, 2]
+    second = _stored(db, two.split("/")[-1])
+    assert second["rating"] == "good" and second["item_id"] == first["item_id"]
+    links = _page(client, "/library")
+    for url, receipt in ((one, first), (two, second)):
+        _open_receipt(client, links, url, receipt)
+    assert _state(db) == before
+
+
+def _open_receipt(client, links, url, receipt):
+    assert f'href="{url}"' in links
+    page = _page(client, url)
+    assert f"Next review: {receipt['due']}" in page
+    evidence = f"/evidence/{receipt['evidence_id']}"
+    assert f'href="{evidence}"' in page
+    detail = _page(client, evidence)
+    assert f"<h2>Evidence {receipt['evidence_id']}</h2>" in detail
+    assert "Source facts" in detail
+    (source,) = re.findall(r'href="(/evidence/\d+)">View source evidence', page)
+    _page(client, source)
+    _page(client, LIBRARY)

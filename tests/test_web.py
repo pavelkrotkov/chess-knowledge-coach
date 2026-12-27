@@ -74,6 +74,9 @@ def _record_mate_evidence(db):
 class _PlanForms(HTMLParser):
     def __init__(self, body):
         super().__init__()
+        self.controls = []
+        self.overrides = []
+        self.fields = None
         self.offers = []
         self.links = []
         self.form = None
@@ -87,6 +90,13 @@ class _PlanForms(HTMLParser):
         values = dict(attrs)
         if tag == "a":
             self.links.append(values.get("href", ""))
+        if "formaction" in values or "formmethod" in values or "form" in values:
+            self.overrides.append(values)
+        if tag == "form":
+            self.fields = []
+            self.controls.append((values.get("method"), values.get("action"), self.fields))
+        if self.fields is not None and "name" in values:
+            self.fields.append((values["name"], values.get("value", "")))
         if (
             tag == "form"
             and values.get("method") == "post"
@@ -99,6 +109,7 @@ class _PlanForms(HTMLParser):
 
     def handle_endtag(self, tag):
         if tag == "form":
+            self.fields = None
             self.form = None
 
 
@@ -301,6 +312,76 @@ def post(client, path, csrf, **values):
     )
 
 
+def _refuse(choice, expected):
+    from chess_coach.practice_server import application
+
+    with pytest.raises((ValueError, OSError)), application(choice, expected):
+        pytest.fail("unexpected practice admission")
+
+
+def _rejected_practice(tmp_path, source, patch):
+    import sqlite3
+    from dataclasses import replace
+
+    from chess_coach.practice_boundary import transport
+    from chess_coach.web_socket import browser_socket
+    from tests.fork_execution_imports import private_project, qualification
+
+    with private_project(tmp_path, patch) as (choice, control):
+        raw = source.read_bytes()
+        control.write_bytes(raw)
+        choice.database.write_bytes(raw)
+        choice.database.chmod(0o600)
+        expected = qualification(choice)
+        assert choice.origin == ORIGIN + ":8448"
+        transport(choice)
+        for origin in (ORIGIN, ORIGIN + ":443", ORIGIN + ":8449", choice.origin + "/"):
+            with pytest.raises(ValueError):
+                transport(replace(choice, origin=origin))
+        # A genuine native DB with a different corpus and learner is ineligible.
+        _refuse(choice, expected)
+        _refuse(replace(choice, commit="b" * 40), expected)
+        with patch.context() as legacy:
+            legacy.setenv("CHESS_SCHEMA_COMPAT", "32")
+            _refuse(choice, expected)
+        with browser_socket(choice.socket), patch.context() as held:
+            held.setattr("sqlite3.connect", lambda *a, **kw: pytest.fail("opened before lock"))
+            _refuse(choice, expected)
+        absent = choice.runtime / "missing.sqlite"
+        with pytest.raises(sqlite3.OperationalError):
+            Database(absent, existing_only=True)
+        assert not absent.exists()
+        with patch.context() as guard:
+            guard.setattr("sqlite3.connect", lambda *a, **kw: pytest.fail("opened an alias"))
+            _aliases(choice, expected, control)
+        assert control.read_bytes() == choice.database.read_bytes() == raw
+        assert not any((choice.runtime / "planning").iterdir())
+
+
+def _aliases(choice, expected, control):
+    path = choice.database
+    saved = path.rename(choice.runtime / "saved")
+    _refuse(choice, expected)
+    assert not path.exists()
+    path.symlink_to(control)
+    _refuse(choice, expected)
+    path.unlink()
+    path.hardlink_to(control)
+    _refuse(choice, expected)
+    path.unlink()
+    saved.rename(path)
+    journal = path.with_name(path.name + "-journal")
+    journal.symlink_to(control)
+    _refuse(choice, expected)
+    journal.unlink()
+    planning = choice.root / ".runtime/planning"
+    saved = planning.rename(choice.runtime / "empty")
+    planning.symlink_to(choice.runtime / "planning")
+    _refuse(choice, expected)
+    planning.unlink()
+    saved.rename(planning)
+
+
 def test_private_access_and_csrf(setup, tmp_path, monkeypatch, caplog):
     import logging
     import threading
@@ -310,6 +391,8 @@ def test_private_access_and_csrf(setup, tmp_path, monkeypatch, caplog):
     from waitress.task import ThreadedTaskDispatcher
 
     path, app, evidence_id = setup
+    with monkeypatch.context() as private:
+        _rejected_practice(tmp_path, path, private)
     server_logger = logging.getLogger("waitress")
     before = {
         logger.name: (logger.level, logger.propagate, tuple(logger.handlers), tuple(logger.filters))
@@ -443,6 +526,9 @@ def test_private_access_and_csrf(setup, tmp_path, monkeypatch, caplog):
     assert page.headers["Referrer-Policy"] == "same-origin"
     csrf = token(page)
     endpoint = f"/evidence/{evidence_id}/review"
+    assert f'action="{endpoint}"' in page.text
+    assert ">Accept</button>" in page.text and ">Reject</button>" in page.text
+    assert "Synthetic practice" not in page.text
     assert (
         client.post(
             endpoint, base_url=ORIGIN, headers=HEADERS, data={"csrf": csrf, "decision": "accept"}
@@ -1283,6 +1369,7 @@ def test_real_unix_server_enforces_identity_origin_and_csrf(setup):
                 },
             )
             assert status == 200 and headers.get("Access-Control-Allow-Origin") is None
+            assert b"Synthetic practice" not in body
             assert headers["Referrer-Policy"] == "same-origin"
             cookie = headers["Set-Cookie"]
             assert cookie.startswith("__Host-chess_coach_session=")
