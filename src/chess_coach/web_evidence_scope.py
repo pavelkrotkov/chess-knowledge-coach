@@ -1,12 +1,23 @@
-"""Keep fork-defense sources and their training receipts private to the learner."""
+"""Keep owned fork sources and their training receipts private to the learner."""
 
 from flask import abort, current_app, render_template
 
 from .evidence_review_state import evidence_row
+from .fork_contract import MAPPER as FORK_MAPPER
 from .learner_identity import normalize_identity
 
 
+def _owned_execution(row):
+    # Source observations have a mapping run. Training outcomes do not.
+    return (row["skill"], row["operation"]) == ("fork", "execute") and (
+        row["mapping_producer"] == FORK_MAPPER or row["source_provenance"] == "training_attempt"
+    )
+
+
 def _visible(row):
+    if _owned_execution(row):
+        subject = normalize_identity(row["subject"])
+        return subject is not None and subject == normalize_identity(current_app.config["SUBJECT"])
     if (row["skill"], row["operation"]) != ("fork", "prevent"):
         return True
     return normalize_identity(row["subject"]) == normalize_identity(current_app.config["SUBJECT"])

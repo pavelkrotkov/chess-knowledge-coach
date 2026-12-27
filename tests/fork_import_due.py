@@ -69,6 +69,7 @@ def review(db, client, attempt, key):
     rehearsal = _rehearse(db, client, key)
     assert count(db, "unified_sessions") == 3
     assert _sessions(db) == enrolled | {(rehearsal, str(key), None)}
+    return scheduled
 
 
 def _sessions(db):
@@ -236,7 +237,7 @@ def isolated_due(app, path, patch):
         first = _miss(client, db, one, key, patch)
         two = _return(client, db, first, key, patch)
         assert two != one
-        _receipts(client, db, one, two, first)
+        _receipts(client, db, one, two, first, key)
 
 
 def _miss(client, db, url, key, patch):
@@ -372,14 +373,21 @@ def _stored(db, attempt):
     return json.loads(row[0])
 
 
-def _receipts(client, db, one, two, first):
+def _receipts(client, db, one, two, first, key):
+    version = _version(db)
     before = _state(db)
     assert [len(rows) for rows in before] == [1, 2, 2, 2, 4, 2, 2]
     second = _stored(db, two.split("/")[-1])
     assert second["rating"] == "good" and second["item_id"] == first["item_id"]
+    assert len({int(key), first["evidence_id"], second["evidence_id"]}) == 3
     links = _page(client, "/library")
     for url, receipt in ((one, first), (two, second)):
-        _open_receipt(client, links, url, receipt)
+        assert _open_receipt(client, links, url, receipt) == f"/evidence/{key}"
+    with client.session_transaction(base_url=BACKEND) as session:
+        accept = {"csrf": session["csrf"], "decision": "accept"}
+    for evidence in (first["evidence_id"], second["evidence_id"], key):
+        _send(client, f"/evidence/{evidence}/review", accept, 403)
+    assert _version(db) == version
     assert _state(db) == before
 
 
@@ -393,5 +401,6 @@ def _open_receipt(client, links, url, receipt):
     assert f"<h2>Evidence {receipt['evidence_id']}</h2>" in detail
     assert "Source facts" in detail
     (source,) = re.findall(r'href="(/evidence/\d+)">View source evidence', page)
-    _page(client, source)
+    assert f"<h2>Evidence {source.split('/')[-1]}</h2>" in _page(client, source)
     _page(client, LIBRARY)
+    return source
