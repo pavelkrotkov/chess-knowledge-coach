@@ -333,9 +333,19 @@ def _rejected_practice(tmp_path, source, patch):
         choice.database.write_bytes(raw)
         choice.database.chmod(0o600)
         expected = qualification(choice)
+        with pytest.raises(ValueError):
+            create_app(
+                db_path=control,
+                subject="learner",
+                actor="fixture-reviewer",
+                corpus="fixture-v1",
+                login=LOGIN,
+                origin="http://127.0.0.1:49171",
+            )
         assert choice.origin == ORIGIN + ":9443"
         transport(choice)
         for origin in (
+            "http://127.0.0.1:49171",
             ORIGIN,
             ORIGIN + ":443",
             ORIGIN + ":8448",
@@ -472,6 +482,9 @@ def test_private_access_and_csrf(setup, tmp_path, monkeypatch, caplog):
     with monkeypatch.context() as privacy:
         privacy.setitem(app.config, "PROPAGATE_EXCEPTIONS", False)
         assert client.get(private_path, base_url=ORIGIN).status_code == 403
+        channel = {"X-Practice-Channel": "c" * 64}
+        for fields in (channel, HEADERS | channel):
+            assert client.get(private_path, base_url=ORIGIN, headers=fields).status_code == 403
         assert not caplog.records
         failure = client.get(private_path, base_url=ORIGIN, headers=HEADERS)
         assert failure.status_code == 500 and failure.headers["Cache-Control"] == "no-store"

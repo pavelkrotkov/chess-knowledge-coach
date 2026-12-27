@@ -17,6 +17,8 @@ from .web_release import release_info
 OWNER = "fixture_learner"
 ACTOR = "fixture_reviewer"
 CORPUS = "synthetic-fork-42"
+LOOPBACK = "loopback-v1"
+ROLE = "fixture_operator"
 
 
 def require(condition):
@@ -64,6 +66,9 @@ class Selection:
     login: str
     origin: str
     phase: str
+    # Only the internal loopback entry changes this default. In that mode
+    # the login slot holds a constant role, never an asserted user identity.
+    mode: str = "proxy"
 
     # Derive every path. Supplying only one project prevents an alternate
     # database or a caller-selected transport from entering the app config.
@@ -89,12 +94,20 @@ class Selection:
         return self.runtime / "practice.sock.lock"
 
 
-def _origin(value):
-    # The independently sealed operator record pins the exact private name
-    # and port. Only the private proxy namespace and reserved examples fit.
+def _selection(choice):
+    # Match the entire wire origin, without URL normalization. Both modes
+    # exclude the ordinary port and reuse the same cold release checks.
     label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
     host = rf"{label}\.(?:{label}\.ts\.net|invalid)"
-    match = re.fullmatch(rf"https://{host}:([1-9][0-9]{{3,4}})", value)
+    require(choice.phase in {"verification", "exercise"})
+    if choice.mode == LOOPBACK:
+        require(choice.login == ROLE)
+        prefix = r"http://127\.0\.0\.1"
+    else:
+        require(choice.mode == "proxy")
+        require(re.fullmatch(r"[a-zA-Z0-9_.+@-]+", choice.login))
+        prefix = rf"https://{host}"
+    match = re.fullmatch(rf"{prefix}:([1-9][0-9]{{3,4}})", choice.origin)
     if match is None:
         raise ValueError("invalid practice origin")
     port = int(match[1])
@@ -102,9 +115,7 @@ def _origin(value):
 
 
 def transport(choice):
-    require(choice.phase in {"verification", "exercise"})
-    require(re.fullmatch(r"[a-zA-Z0-9_.+@-]+", choice.login))
-    _origin(choice.origin)
+    _selection(choice)
     root = Path(choice.project)
     require(str(root.resolve(strict=True)) == choice.project and root == _release_root())
     require(not any(key.startswith(("CHESS_", "LICHESS_")) for key in os.environ))
@@ -171,4 +182,8 @@ def seal(choice, ids):
         ids,
         hashlib.sha256(raw).hexdigest(),
     ]
+    # Preserve the existing HTTPS seal byte for byte. A channel proof is
+    # ephemeral and must never enter the selection or the qualification record.
+    if choice.mode == LOOPBACK:
+        fields.insert(0, LOOPBACK)
     return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()

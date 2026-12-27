@@ -188,10 +188,12 @@ def _action(method, action, pairs):
         assert fields.keys() == (names | {"move", "promotion"} if action == MOVE else names)
 
 
-def _page(client, path):
+def _page(visit, path):
     from tests.test_web import _PlanForms
 
-    response = client.get(path, base_url=BACKEND, headers=HEADERS)
+    client, backend, headers = visit
+    read = {k: v for k, v in headers.items() if k != "Origin"}
+    response = client.get(path, base_url=backend, headers=read)
     assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
     expected = ["a" * 40] if path == "/library" else []
     assert response.headers.getlist("X-Chess-Release") == expected
@@ -212,8 +214,9 @@ def _page(client, path):
     return response.text
 
 
-def _send(client, path, fields, status=303):
-    response = client.post(path, data=fields, base_url=BACKEND, headers=PROXY)
+def _send(visit, path, fields, status=303):
+    client, backend, headers = visit
+    response = client.post(path, data=fields, base_url=backend, headers=headers)
     assert response.status_code == status and response.headers["Cache-Control"] == "no-store"
     assert "X-Chess-Release" not in response.headers
     return response.location
@@ -234,8 +237,8 @@ def _first_start(client):
     return one, key
 
 
-def isolated_due(app, path, patch):
-    client = app.test_client()
+def isolated_due(app, path, patch, backend=BACKEND, headers=PROXY):
+    client = app.test_client(), backend, headers
     one, key = _first_start(client)
     with closing(Database(path, read_only=True)) as db:
         assert count(db, "unified_sessions") == count(db, "unified_training_enrollments") == 1
@@ -244,11 +247,15 @@ def isolated_due(app, path, patch):
         assert two != one
         _receipts(client, db, one, two, first, key)
     name = app.config["SESSION_COOKIE_NAME"]
-    return one, two, name, client.get_cookie(name).value
+    cookie = client[0].get_cookie(name, domain=urlsplit(backend).hostname)
+    assert (
+        cookie.secure and cookie.http_only and cookie.same_site == "Strict" and cookie.origin_only
+    )
+    return one, two, name, cookie.value
 
 
-def fresh_exercise(app, path, prior):
-    client = app.test_client()
+def fresh_exercise(app, path, prior, backend=BACKEND, headers=PROXY):
+    client = app.test_client(), backend, headers
     overview = _page(client, "/library")
     assert all(url not in overview for url in prior)
     with closing(Database(path, read_only=True)) as db:
@@ -358,6 +365,9 @@ def _check_delay(client, db, url, version, turns, move):
     assert f'href="{url}">Check queued verification</a>' in _page(client, LIBRARY)
     check = _queued_form(client, url)
     assert _version(db) == version
+    browser, backend, headers = client
+    for change in ({"Origin": backend + "/"}, {"Host": "other.invalid"}):
+        _send((browser, backend, headers | change), FINISH, check, 403)
     _send(client, FINISH, check | {"csrf": "wrong"}, 403)
     _send(client, FINISH, check | {"attempt": "other"}, 409)
     _send(client, FINISH, {k: v for k, v in check.items() if k != "attempt"}, 409)
@@ -403,7 +413,8 @@ def _receipts(client, db, one, two, first, key):
     links = _page(client, "/library")
     for url, receipt in ((one, first), (two, second)):
         assert _open_receipt(client, links, url, receipt) == f"/evidence/{key}"
-    with client.session_transaction(base_url=BACKEND) as session:
+    browser, backend, _ = client
+    with browser.session_transaction(base_url=backend) as session:
         accept = {"csrf": session["csrf"], "decision": "accept"}
     for evidence in (first["evidence_id"], second["evidence_id"], key):
         _send(client, f"/evidence/{evidence}/review", accept, 403)

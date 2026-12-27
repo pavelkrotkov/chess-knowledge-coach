@@ -32,11 +32,16 @@ def _verified_move(db):
     return result["status"] in {"correct", "incorrect"}
 
 
-def _install(app, store):
+def _install(app, store, backend, namespace):
+    app.config.update(
+        SYNTHETIC_PRACTICE=True,
+        SESSION_COOKIE_NAME=f"__Host-chess_coach_{namespace}_{store.choice.phase}",
+    )
+
     @app.before_request
     def select():
-        # The real factory has already authenticated identity, Host, Origin and CSRF.
-        allow(store.choice.origin)
+        # Authentication and POST protection run before this request guard.
+        allow(store.choice.origin, backend)
         if request.endpoint == "static":
             return
         # A single owner spans view dispatch, verification and DB close.
@@ -125,34 +130,38 @@ def _install(app, store):
             finally:
                 store.serial.release()
 
+    store.check()
+
 
 @contextmanager
-def application(choice, expected):
+def _runtime(choice, expected):
     # Only the fixed socket belongs to the worker release project.
     # All app and evidence paths are below the separate fixture root.
     with exclusive(choice) as descriptor:
         store = Store(choice, descriptor, expected)
         with endpoint(choice.socket) as (listener, store.bound):
-            app = create_app(
-                db_path=choice.database,
-                project_root=choice.root,
-                subject=OWNER,
-                actor=ACTOR,
-                corpus=CORPUS,
-                login=choice.login,
-                origin=choice.origin,
-                backend_host="localhost",
-            )
-            app.config.update(
-                SYNTHETIC_PRACTICE=True,
-                SESSION_COOKIE_NAME=f"__Host-chess_coach_synthetic_{choice.phase}",
-            )
-            _install(app, store)
             try:
-                store.check()
-                yield app, listener
+                yield store, listener
             finally:
                 store.stop()
+
+
+@contextmanager
+def application(choice, expected):
+    require(choice.mode == "proxy")
+    with _runtime(choice, expected) as (store, listener):
+        app = create_app(
+            db_path=choice.database,
+            project_root=choice.root,
+            subject=OWNER,
+            actor=ACTOR,
+            corpus=CORPUS,
+            login=choice.login,
+            origin=choice.origin,
+            backend_host="localhost",
+        )
+        _install(app, store, "localhost", "synthetic")
+        yield app, listener
 
 
 def main():

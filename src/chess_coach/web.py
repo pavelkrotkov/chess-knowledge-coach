@@ -1,9 +1,10 @@
 """Create a private browser application over the existing domain services."""
 
 import secrets
+from collections.abc import Callable
 from pathlib import Path
 
-from flask import Flask
+from flask import Flask, request
 
 from .objective_fork_avoidance_contract import VERSION as FORK_AVOIDANCE_VERSION
 from .objective_fork_defense_contract import VERSION as FORK_DEFENSE_VERSION
@@ -58,7 +59,43 @@ def create_app(
     project_root: str | Path | None = None,
     compatibility: bool = False,
 ) -> Flask:
+    # The ordinary factory always validates HTTPS and binds the proxy identity.
+    # A channel credential has no meaning here, even alongside a valid login.
     host = validate_config(subject, actor, corpus, login, origin)
+    backend = host if backend_host is None else backend_host
+
+    def authenticated():
+        return (
+            request.headers.get("Tailscale-User-Login") == login
+            and request.host == backend
+            and "X-Practice-Channel" not in request.headers
+        )
+
+    return _build_app(
+        db_path=db_path,
+        subject=subject,
+        actor=actor,
+        corpus=corpus,
+        project_root=project_root,
+        compatibility=compatibility,
+        origin=origin,
+        authenticated=authenticated,
+    )
+
+
+def _build_app(
+    *,
+    db_path: str | Path,
+    subject: str,
+    actor: str,
+    corpus: str,
+    project_root: str | Path | None,
+    compatibility: bool,
+    origin: str,
+    authenticated: Callable[[], bool],
+) -> Flask:
+    # Both cold entry points install authentication before any view can open
+    # a database. Each instance gets its own signing key and POST protection.
     app = Flask(__name__)
     install_log_privacy(app)
     app.config.update(
@@ -78,7 +115,7 @@ def create_app(
         FORK_DEFENSE_VERSION=FORK_DEFENSE_VERSION,
         FORK_AVOIDANCE_VERSION=FORK_AVOIDANCE_VERSION,
     )
-    install_security(app, login, origin, host if backend_host is None else backend_host)
+    install_security(app, authenticated, origin)
     for related in (
         related_backrank,
         related_capture,

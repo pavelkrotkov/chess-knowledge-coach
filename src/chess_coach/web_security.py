@@ -1,4 +1,4 @@
-"""Authenticate private proxy requests and protect state changes."""
+"""Authenticate private requests and protect state changes."""
 
 import hmac
 import secrets
@@ -6,10 +6,10 @@ import secrets
 from flask import abort, request, session
 
 
-def install_security(app, login: str, origin: str, host: str) -> None:
+def install_security(app, authenticated, origin: str) -> None:
     @app.before_request
     def authenticate():
-        if request.headers.get("Tailscale-User-Login") != login or request.host != host:
+        if not authenticated():
             abort(403)
         if request.method == "POST":
             validate_post(origin)
