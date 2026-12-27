@@ -7,6 +7,9 @@ from .db import Database
 
 def database() -> Database:
     if "db" not in g:
+        # Operator requests must arrive with their checked connection.
+        if current_app.config.get("SYNTHETIC_PRACTICE"):
+            abort(503)
         g.db = Database(
             current_app.config["DB_PATH"],
             compatibility=current_app.config["SCHEMA_COMPAT"],

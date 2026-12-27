@@ -9,9 +9,18 @@
 <body>
 <header>
 <h1>Chess coach</h1>
+{% if config.SYNTHETIC_PRACTICE %}
+<p role="status">Synthetic practice · Invented games and learner. Grades apply only here.</p>
+<nav aria-label="Main">
+<a href="{{ url_for('views.plan') }}">Daily plan</a>
+<a href="{{ url_for('views.library') }}">Library</a>
+<a href="{{ url_for('views.library', family='fork') }}">Scheduled forks</a>
+</nav>
+{% else %}
 <nav aria-label="Main">
 <a href="{{ url_for('views.index') }}">Status</a> <a href="{{ url_for('views.capabilities') }}">Capabilities</a> <a href="{{ url_for('views.competencies') }}">Competencies</a> <a href="{{ url_for('views.library') }}">Library</a> <a href="{{ url_for('views.evidence_list') }}">Evidence</a> <a href="{{ url_for('views.deep_selections') }}">Deep selection</a> <a href="{{ url_for('views.plan') }}">Daily plan</a> <a href="{{ url_for('views.structures') }}">Structures</a> <a href="{{ url_for('repertoire_views.repertoire') }}">Repertoire</a> <a href="{{ url_for('style_views.style') }}">Choice profile</a> <a href="{{ url_for('purpose_views.index') }}">Candidate diagnostics</a> <a href="{{ url_for('coaching_views.index') }}">Coaching</a> <a href="{{ url_for('recurrence_views.recurrence') }}">Recurring patterns</a>
 </nav>
+{% endif %}
 </header>
 <main>{% block content %}
 {% endblock %}</main>

@@ -1,16 +1,16 @@
 {% extends "base.html" %}
 {% block title %}Library — Chess coach{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('recognition_views.index') }}">Recognition check</a></p>
+{% if not config.SYNTHETIC_PRACTICE %}<p><a href="{{ url_for('recognition_views.index') }}">Recognition check</a></p>{% endif %}
 <h2>Recent practice</h2>
 {% if unified_learning_available %}<p><a href="{{ url_for('views.plan', goal='fork') }}">Find unfinished scheduled forks</a> in the Daily plan, including older games.</p>{% endif %}
 
-{% if unified_learning_available %}<p><a href="{{ url_for('unified_practice.resume_defenses') }}">Find unfinished fork defenses</a></p>{% endif %}
+{% if not config.SYNTHETIC_PRACTICE %}{% if unified_learning_available %}<p><a href="{{ url_for('unified_practice.resume_defenses') }}">Find unfinished fork defenses</a></p>{% endif %}{% endif %}
 {% for attempt in recent_attempts %}<p><a href="{{ url_for('unified_practice.show_page', attempt=attempt.attempt_id) }}">{% if attempt.status == "active" %}Resume{% else %}View{% endif %} {{ attempt.source_type }}{% if attempt.source_key is defined %}: {{ attempt.source_key }}{% endif %}</a> · {{ "Ungraded" if attempt.status == "ungraded" else "Checkmate reached" if attempt.status == "checkmate_reached" else attempt.status }}</p>{% else %}<p>No attempts to show in this recent preview.</p>{% endfor %}
 <h2>Practice from your games</h2>
 <p>Choose a family to load its current available exercises.</p>
-<ul>{% for key, label in owned_families %}<li><a href="{{ url_for('views.library', family=key) }}">{{ label }}</a></li>{% endfor %}</ul>
-<h2>Puzzle library</h2>
+<ul>{% for key, label in owned_families if not config.SYNTHETIC_PRACTICE or key == "fork" %}<li><a href="{{ url_for('views.library', family=key) }}">{{ label }}</a></li>{% endfor %}</ul>
+{% if not config.SYNTHETIC_PRACTICE %}<h2>Puzzle library</h2>
 <p>Only ready and legacy-ready versions are available for practice. Legacy imports have not been revalidated by the new importer.</p>
 {% for corpus in corpora %}
 <section>
@@ -46,5 +46,5 @@
 {% for task in collection.tasks %}<p>{{ task.task_id }} · {{ task.objective }} · {{ task.prompt_fen }}</p>
 <form method="post" action="{{ url_for('unified_practice.begin') }}"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="source_type" value="public"><input type="hidden" name="version" value="{{ collection.version }}"><input type="hidden" name="key" value="{{ task.task_id }}"><button>Practice {{ task.task_id }}</button></form>{% endfor %}
 {% if collection.accepted > 10 %}<p>Showing the first 10 tasks; use keyset pagination in the CLI for more.</p>{% endif %}</section>
-{% else %}<p>No licensed public collections are registered.</p>{% endfor %}
+{% else %}<p>No licensed public collections are registered.</p>{% endfor %}{% endif %}
 {% endblock %}

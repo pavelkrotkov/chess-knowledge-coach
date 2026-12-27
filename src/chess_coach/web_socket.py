@@ -15,7 +15,7 @@ def browser_socket(path: Path):
     try:
         _lock(descriptor)
         _remove_stale(path)
-        yield
+        yield descriptor
     finally:
         os.close(descriptor)
 
