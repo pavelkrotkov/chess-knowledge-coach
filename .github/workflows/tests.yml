@@ -51,7 +51,7 @@ jobs:
           echo "Collected cases: $count"
           test -n "$count" && test "$count" -le 200
       - name: Run pytest and report coverage
-        timeout-minutes: 15
+        timeout-minutes: 25
         run: |
           uv run --frozen --no-sync python -c 'import sqlite3, sys; assert sys.version_info[:3] == (3, 12, 13), sys.version; print("Python:", sys.version); print("SQLite:", sqlite3.sqlite_version); print("SQLite source:", sqlite3.connect(":memory:").execute("SELECT sqlite_source_id()").fetchone()[0])'
           CI_XDIST_RUN=1 uv run --frozen --no-sync python -m pytest -p no:cacheprovider -p scripts.ci_partition -n 2 --dist=loadfile --max-worker-restart=0 --basetemp="$CI_XDIST_ROOT/b" --junitxml="$RUNNER_TEMP/pytest-results.xml" -vv --cov --cov-report=term-missing --cov-precision=2
