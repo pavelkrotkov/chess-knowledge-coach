@@ -1,10 +1,14 @@
 """Pinned and integrity-checked Lichess CC0 opening names."""
 
+import csv
 import hashlib
+import io
 from pathlib import Path
 
-from .opening_rows import _rows
-from .openings import import_rows
+import chess
+
+from .opening_storage import position_key
+from .openings import _import_rows
 
 VERSION = "e76b8b4ec5c8aeeba41dac6caf4a60b938f652db"
 SOURCE = f"https://github.com/lichess-org/chess-openings/tree/{VERSION}"
@@ -21,9 +25,48 @@ CHECKSUMS = {
 def import_snapshot(db):
     """Verify all files before making one atomic import."""
     directory = Path(__file__).parent / "data" / "openings"
-    paths = [directory / f"{letter}.tsv" for letter in CHECKSUMS]
-    for path, expected in zip(paths, CHECKSUMS.values(), strict=True):
-        if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+    verified = []
+    for letter, expected in CHECKSUMS.items():
+        path = directory / f"{letter}.tsv"
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != expected:
             raise ValueError(f"opening snapshot checksum mismatch: {path.name}")
-    rows = [row for path in paths for row in _rows(path)]
-    return import_rows(db, rows, version=VERSION, source_url=SOURCE)
+        verified.append((path, data))
+    rows = [row for path, data in verified for row in _snapshot_rows(path, data)]
+    return _import_rows(
+        db, rows, version=VERSION, source_url=SOURCE, position_keys=_SnapshotPath().keys
+    )
+
+
+def _snapshot_rows(path, data):
+    try:
+        with io.TextIOWrapper(io.BytesIO(data), encoding="utf-8") as text:
+            return list(csv.DictReader(text, dialect="excel-tab"))
+    except (OSError, UnicodeError, KeyError, TypeError) as exc:
+        raise ValueError(f"failed to read opening dataset {path}: {exc}") from exc
+
+
+class _SnapshotPath:
+    """Reuse only the previous fully parsed line's common prefix during one import."""
+
+    def __init__(self):
+        self.board = chess.Board()
+        self.positions = [position_key(self.board)]
+
+    def keys(self, moves):
+        # Compare from the root. A transposition alone says nothing about move history.
+        shared = 0
+        for previous, move in zip(self.board.move_stack, moves, strict=False):
+            if previous != move:
+                break
+            shared += 1
+        while len(self.board.move_stack) > shared:
+            self.board.pop()
+            self.positions.pop()
+
+        # Include the root and every shared child so the caller still writes every edge.
+        yield from self.positions
+        for move in moves[shared:]:
+            self.board.push(move)
+            self.positions.append(position_key(self.board))
+            yield self.positions[-1]
