@@ -73,7 +73,7 @@
     if (!square) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault();
-      choose(square);
+      if (!event.repeat) choose(square);
       return;
     }
     if (event.key === "Escape" && selected) {
