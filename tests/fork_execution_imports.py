@@ -12,6 +12,7 @@ import pytest
 from chess_coach import (
     ops_worker,
     practice_boundary,
+    practice_loopback,
     practice_server,
     practice_store,
     practice_transport,
@@ -32,7 +33,16 @@ from tests.fork_execution_support import (
     _scheduled,
     _state,
 )
-from tests.fork_import_due import ORIGIN, answer, choice, fresh_exercise, isolated_due, review
+from tests.fork_import_due import (
+    BACKEND,
+    ORIGIN,
+    PROXY,
+    answer,
+    choice,
+    fresh_exercise,
+    isolated_due,
+    review,
+)
 from tests.fork_import_games import OTHER, SITE, SUBJECT, Game, add
 
 LOCAL = Game(1)
@@ -58,8 +68,9 @@ def journeys(tmp_path, patch):
         first_import(tmp_path / "seed-player.sqlite", patch, PLAYER) as player,
     ):
         _journeys(tmp_path, patch, {LOCAL: local, SYNC: sync, PLAYER: player})
-        with patch.context() as private:
-            _isolated(tmp_path, private, local)
+        for mode in ("proxy", "loopback-v1"):
+            with patch.context() as private:
+                _isolated(tmp_path / mode, private, local, mode)
 
 
 def _journeys(tmp_path, patch, seeds):
@@ -224,10 +235,12 @@ def qualification(choice):
         ids,
         hashlib.sha256(choice.database.read_bytes()).hexdigest(),
     ]
+    if choice.mode == "loopback-v1":
+        fields.insert(0, "loopback-v1")
     return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
 
 
-def _isolated(tmp_path, patch, seed):
+def _isolated(tmp_path, patch, seed, mode):
     Clock.at = T.replace(microsecond=0)
     with private_project(tmp_path, patch) as (choice, control):
         exercise = replace(choice, phase="exercise")
@@ -239,28 +252,121 @@ def _isolated(tmp_path, patch, seed):
         for phase in (choice, exercise):
             _prepare(phase, patch)
         assert not choice.database.samefile(exercise.database)
-        expected = qualification(choice)
-        fresh = qualification(exercise)
-        assert expected != fresh
-        _wrong_seal(exercise, expected, patch)
-        _wrong_seal(replace(choice, origin=BASE + ":9444"), expected, patch)
-        _session_boundary(choice, expected, patch)
-        _drift(choice, expected)
-        _transport_drift(choice, expected)
-        with practice_server.application(choice, expected) as (app, _):
-            one, two, name, cookie = isolated_due(app, choice.database, patch)
-        receipts = choice.database.read_bytes()
-        assert qualification(exercise) == fresh
-        with pytest.raises(ValueError), practice_server.application(choice, qualification(choice)):
-            pytest.fail("a used fixture passed cold admission")
-        with practice_server.application(exercise, fresh) as (app, _):
-            assert app.config["SESSION_COOKIE_NAME"] != name
-            _reject_cookies(app, name, cookie, patch)
-            fresh_exercise(app, exercise.database, (one, two))
-        assert choice.database.read_bytes() == receipts
+        if mode == "loopback-v1":
+            _channel(choice, patch)
+        else:
+            _https(choice, exercise, patch)
         assert control.read_bytes() == original
         assert not any((choice.runtime / "planning").iterdir())
         assert list(control.parent.iterdir()) == [control]
+
+
+def _https(choice, exercise, patch):
+    expected = qualification(choice)
+    fresh = qualification(exercise)
+    assert expected != fresh
+    _wrong_seal(exercise, expected, patch)
+    _wrong_seal(replace(choice, origin=BASE + ":9444"), expected, patch)
+    _session_boundary(choice, expected, patch)
+    _drift(choice, expected)
+    _transport_drift(choice, expected)
+    with practice_server.application(choice, expected) as (app, _):
+        one, two, name, cookie = isolated_due(app, choice.database, patch)
+    receipts = choice.database.read_bytes()
+    assert qualification(exercise) == fresh
+    with pytest.raises(ValueError), practice_server.application(choice, qualification(choice)):
+        pytest.fail("a used fixture passed cold admission")
+    with practice_server.application(exercise, fresh) as (app, _):
+        assert app.config["SESSION_COOKIE_NAME"] != name
+        _reject_cookies(app, name, cookie, patch)
+        fresh_exercise(app, exercise.database, (one, two))
+    assert choice.database.read_bytes() == receipts
+
+
+def _local(choice, expected, proof):
+    return practice_loopback.application(
+        choice.project, choice.commit, choice.origin, choice.phase, expected, proof
+    )
+
+
+def _channel(proxy, patch):
+    choice = replace(
+        proxy, mode="loopback-v1", login="fixture_operator", origin="http://127.0.0.1:49171"
+    )
+    exercise = replace(choice, phase="exercise", origin="http://127.0.0.1:49172")
+    expected, fresh = qualification(choice), qualification(exercise)
+    proof, other = "c" * 64, "d" * 64
+    _cold_denials(proxy, choice, exercise, expected, proof, patch)
+    headers = {"X-Practice-Channel": proof, "Origin": choice.origin}
+    with _local(choice, expected, proof) as (app, listener):
+        assert listener.family == socket.AF_UNIX and choice.socket.is_socket()
+        _channel_denials(app, choice.origin, headers, other, exercise.origin, patch)
+        _denials(app.test_client(), choice.origin, headers)
+        one, two, name, cookie = isolated_due(app, choice.database, patch, choice.origin, headers)
+        assert name == "__Host-chess_coach_loopback_verification"
+    assert not choice.socket.exists() and qualification(exercise) == fresh
+    stopped = app.test_client().get("/library", base_url=choice.origin, headers=headers)
+    assert stopped.status_code == 403 and "X-Chess-Release" not in stopped.headers
+    receipts = choice.database.read_bytes()
+    with pytest.raises(ValueError), _local(choice, qualification(choice), other):
+        pytest.fail("completed verification accepted as fresh")
+    credentials = {"X-Practice-Channel": other, "Origin": exercise.origin}
+    with _local(exercise, fresh, other) as (second, _):
+        assert second.secret_key != app.secret_key
+        assert second.config["SESSION_COOKIE_NAME"] != name
+        _channel_denials(second, exercise.origin, credentials, proof, choice.origin, patch)
+        _reject_cookies(second, name, cookie, patch, exercise.origin, credentials)
+        fresh_exercise(second, exercise.database, (one, two), exercise.origin, credentials)
+    assert choice.database.read_bytes() == receipts
+
+
+def _cold_denials(proxy, choice, exercise, expected, proof, patch):
+    with patch.context() as guard:
+        guard.setattr("sqlite3.connect", lambda *a, **kw: pytest.fail("opened before admission"))
+        for invalid in ("", proof.upper(), proof[:-1], proof + "0", "x" * 64):
+            with pytest.raises(ValueError), _local(choice, expected, invalid):
+                pytest.fail("invalid channel")
+        for origin in (proxy.origin, choice.origin + "/", "http://localhost:49171"):
+            wrong = replace(choice, origin=origin)
+            with pytest.raises(ValueError), _local(wrong, qualification(wrong), proof):
+                pytest.fail("invalid origin")
+        for attempt in (
+            practice_server.application(choice, expected),
+            practice_server.application(replace(proxy, origin=choice.origin), expected),
+            _local(choice, qualification(proxy), proof),
+            _local(choice, qualification(replace(choice, mode="proxy")), proof),
+            _local(exercise, expected, proof),
+            _local(replace(choice, origin=exercise.origin), expected, proof),
+        ):
+            with pytest.raises(ValueError), attempt:
+                pytest.fail("crossed practice boundary")
+
+
+def _channel_denials(app, origin, headers, other, foreign, patch):
+    from tests.fork_import_due import _page, _send
+
+    client = app.test_client()
+    plan = _page((client, origin, headers), "/plan?minutes=10&goal=fork")
+    (form,) = _scheduled(plan)
+    with patch.context() as guard:
+        guard.setattr(practice_store.Store, "open", lambda _: pytest.fail("denial touched store"))
+        for fields in (
+            {"Origin": origin},
+            headers | {"X-Practice-Channel": other},
+            headers | {"X-Practice-Channel": headers["X-Practice-Channel"] + ",duplicate"},
+            headers | HEADERS,
+            headers | {"Forwarded": "for=unknown"},
+            headers | {"X-Forwarded-User": "fixture"},
+            headers | {"Authorization": "invalid"},
+            headers | {"Host": foreign.removeprefix("http://")},
+            headers | {"Host": "127.0.0.1"},
+            headers | {"Origin": foreign},
+        ):
+            denied = client.get("/library", base_url=origin, headers=fields)
+            assert denied.status_code == 403 and denied.headers["Cache-Control"] == "no-store"
+            assert "X-Chess-Release" not in denied.headers and "Set-Cookie" not in denied.headers
+            _send((client, origin, fields), START, form, 403)
+        _send((client, origin, headers), START, form | {"csrf": "wrong"}, 403)
 
 
 def _wrong_seal(choice, expected, patch):
@@ -284,8 +390,6 @@ def _prepare(choice, patch):
 
 
 def _drift(choice, expected):
-    from tests.fork_import_due import BACKEND, PROXY
-
     path = choice.database
     original = path.read_bytes()
     with practice_server.application(choice, expected) as (app, _):
@@ -313,8 +417,6 @@ def _drift(choice, expected):
 
 
 def _transport_drift(choice, expected):
-    from tests.fork_import_due import BACKEND, PROXY
-
     with practice_server.application(choice, expected) as (app, _):
         app.testing = True
         saved = choice.lock.rename(choice.runtime / "held")
@@ -334,12 +436,12 @@ def _transport_drift(choice, expected):
 
 
 def _session_boundary(choice, expected, patch):
-    from tests.fork_import_due import BACKEND, PROXY, _page, _send
+    from tests.fork_import_due import _page, _send
 
     before = choice.database.read_bytes()
     with practice_server.application(choice, expected) as (old, _):
         prior = old.test_client()
-        (form,) = _scheduled(_page(prior, "/plan?minutes=10&goal=fork"))
+        (form,) = _scheduled(_page((prior, BACKEND, PROXY), "/plan?minutes=10&goal=fork"))
         name = old.config["SESSION_COOKIE_NAME"]
         cookie = prior.get_cookie(name)
         assert cookie and name == "__Host-chess_coach_synthetic_verification"
@@ -348,9 +450,12 @@ def _session_boundary(choice, expected, patch):
         _reject_cookies(app, name, cookie.value, patch)
         stale = app.test_client()
         stale.set_cookie(name, cookie.value)
-        _send(stale, START, form, 403)
+        _send((stale, BACKEND, PROXY), START, form, 403)
         for denied in (
             client.get("/library", base_url=BACKEND),
+            client.get(
+                "/library", base_url=BACKEND, headers=PROXY | {"X-Practice-Channel": "a" * 64}
+            ),
             client.get("/library", base_url=BACKEND, headers={"Tailscale-User-Login": "other"}),
             client.get("/library", base_url=BASE, headers=PROXY),
             client.get("/plan", base_url=ORIGIN, headers=PROXY),
@@ -375,13 +480,16 @@ def _session_boundary(choice, expected, patch):
     assert choice.database.read_bytes() == before
 
 
-def _reject_cookies(app, prior_name, prior_value, patch):
-    from tests.fork_import_due import BACKEND, PROXY, _page
+def _reject_cookies(app, prior_name, prior_value, patch, backend=BACKEND, headers=PROXY):
+    from urllib.parse import urlsplit
+
+    from tests.fork_import_due import _page
 
     valid = app.test_client()
-    _page(valid, "/library")
+    _page((valid, backend, headers), "/library")
     name = app.config["SESSION_COOKIE_NAME"]
-    current = f"{name}={valid.get_cookie(name).value}"
+    value = valid.get_cookie(name, domain=urlsplit(backend).hostname).value
+    current = f"{name}={value}"
     ordinary = "__Host-chess_coach_session=invented"
     prior = f"{prior_name}={prior_value}"
     # Preserve raw duplicates. Flask's cookie jar would merge them.
@@ -400,27 +508,29 @@ def _reject_cookies(app, prior_name, prior_value, patch):
             f"{name}={prior_value}",
             f"{current}; {prior}",
         ):
-            headers = PROXY | {"Cookie": cookie}
-            response = raw.get("/library", base_url=BACKEND, headers=headers)
+            fields = headers | {"Cookie": cookie}
+            response = raw.get("/library", base_url=backend, headers=fields)
             assert response.status_code == 403 and response.headers["Cache-Control"] == "no-store"
             assert "Set-Cookie" not in response.headers
             assert "X-Chess-Release" not in response.headers
 
 
-def _denials(client):
-    from tests.fork_import_due import BACKEND, PROXY, _page, _send
+def _denials(browser, backend=BACKEND, credentials=PROXY):
+    from tests.fork_import_due import _page, _send
 
+    client = browser, backend, credentials
     (form,) = _scheduled(_page(client, "/plan?minutes=10&goal=fork"))
     for headers in (
-        HEADERS,
-        PROXY | {"Origin": BASE},
-        PROXY | {"Origin": BASE + ":8448"},
-        PROXY | {"Origin": BASE + ":9444"},
-        PROXY | {"Origin": ORIGIN + "/"},
-        PROXY | {"Origin": "https://other.invalid:8448"},
-        PROXY | {"Tailscale-User-Login": "another"},
+        {k: v for k, v in credentials.items() if k != "Origin"},
+        credentials | {"Host": "other.invalid"},
+        credentials | {"Origin": BASE},
+        credentials | {"Origin": BASE + ":8448"},
+        credentials | {"Origin": BASE + ":9444"},
+        credentials | {"Origin": ORIGIN + "/"},
+        credentials | {"Origin": "https://other.invalid:8448"},
+        credentials | {"Tailscale-User-Login": "another"},
     ):
-        response = client.post(START, base_url=BACKEND, data=form, headers=headers)
+        response = browser.post(START, base_url=backend, data=form, headers=headers)
         assert response.status_code == 403 and response.headers["Cache-Control"] == "no-store"
     _send(client, START, form | {"csrf": "wrong"}, 403)
     _send(client, "/evidence/1/review", form | {"decision": "accept"}, 403)
@@ -441,6 +551,6 @@ def _denials(client):
         "/library?family=fork&family=pawn",
         "/library?pawn_before=1",
     ):
-        denied = client.get(path, base_url=BACKEND, headers=PROXY)
+        denied = browser.get(path, base_url=backend, headers=credentials)
         assert "X-Chess-Release" not in denied.headers
         assert denied.status_code == 403 and denied.headers["Cache-Control"] == "no-store"

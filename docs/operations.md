@@ -183,7 +183,8 @@ It grants no route, installation or operating permission. Leave the ordinary
 service running. Use a clean environment without its configuration, credentials,
 `CHESS_*` or `LICHESS_*`. Keep all real values, seals and records private.
 
-The operator supplies `chess_coach.practice_server` one positional JSON array
+For the existing HTTPS invocation only, the operator supplies
+`chess_coach.practice_server` one positional JSON array
 on private standard input. The six strings in order are the canonical absolute
 project, installed commit, allowed proxy login, single exact private HTTPS origin,
 phase and independent cold seal. The only phases are `verification` and
@@ -192,7 +193,24 @@ port is forbidden. Only the operator may establish the actual host, port and
 private-only reachability. The server has no TCP listener or browser selector.
 An invented example origin for tests is `https://coach.invalid:9443`.
 
-Pre-provision a private, single-link mode 0600 `.runtime/practice.sock.lock`.
+For sealed local practice only, the private wrapper uses the context manager
+`chess_coach.practice_loopback.application(project, commit, origin, phase, expected, proof)`.
+It yields the real app and bound Unix listener for one single-threaded server.
+Use a distinct high port per phase, fixed before qualification. An invented
+origin is `http://127.0.0.1:49171`. The local seal prepends `loopback-v1`
+to the HTTPS field list and replaces the login with `fixture_operator`.
+Generate a separate proof per phase from 32 fresh random bytes encoded as
+64 lowercase hex characters. Keep it in memory outside the seal.
+
+Only the paired bridge supplies `X-Practice-Channel`, exact numeric Host
+including port and the phase Origin for POST. Reject conflicting read origins.
+Construct requests from allowed fields. Discard browser cookies and keep
+the signed app cookie in a private per-phase jar. Reject client channel,
+identity and forwarding fields. Never log requests or send the proof or app
+cookie to the browser. A link alone grants no access. Independently qualify
+pairing, isolation, release, engine and bounded shutdown before use.
+
+Both invocations require a private, single-link mode 0600 `.runtime/practice.sock.lock`.
 Leave `.runtime/practice.sock` absent. Contention, drift or any leftover
 endpoint stops admission. Keep the private runtime and its contents under
 exclusive operator control. Only the socket bound by this invocation can be
@@ -207,8 +225,9 @@ There is no migration, creation of missing inputs or copying of review history.
 Qualify each file's full bytes and path identities before either phase starts.
 
 Use a fresh browser profile with no cookies for each phase. Cookies can travel
-between ports. Discard the context after use. A missing or wrong proxy identity
-still fails on a clean visit. Keep the literal backend Host, exact POST Origin
+between ports. Discard the context after use. Stop admission, drain connections,
+destroy the jar and channel and reap the old process before changing phases.
+Check socket cleanup and receipts. Keep the literal backend Host, exact POST Origin
 and CSRF checks. Reject mixed, stale or invalid sessions. In **Synthetic practice**,
 check the same scheduled fork through Daily and Library, finish any queued
 verification and inspect both receipts and their source evidence. Stop and

@@ -32,11 +32,9 @@ def _fork_only():
         abort(403)
 
 
-def _context(origin):
-    # In addition to factory authentication, require the literal backend
-    # Host and reject a conflicting Origin even on a read.
-    host = request.headers.get("Host")
-    if host != "localhost" or request.headers.get("Origin", origin) != origin:
+def _context(origin, backend):
+    # Require the literal backend Host even if the framework normalizes it.
+    if request.headers.get("Host") != backend or request.headers.get("Origin", origin) != origin:
         abort(403)
     raw = request.headers.get("Cookie")
     if raw is None:
@@ -54,8 +52,8 @@ def _context(origin):
         abort(403)
 
 
-def allow(origin):
-    _context(origin)
+def allow(origin, backend):
+    _context(origin, backend)
     if request.method == "POST":
         if request.endpoint not in WRITE:
             abort(403)
